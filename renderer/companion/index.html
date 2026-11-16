@@ -13,13 +13,23 @@ main{flex:1;min-height:0;overflow-y:auto;padding:1rem}nav{display:flex;border-to
 .card{background:var(--card);border:1px solid var(--line);border-radius:1.1rem;padding:1rem;margin-bottom:.9rem}.card h4{margin:0 0 .5rem;color:var(--dim);font-size:.75rem;text-transform:uppercase;letter-spacing:.08em}.row{display:flex;gap:.6rem}.row .btn{margin-top:0}
 .pad{height:100%;min-height:55vh;border-radius:1.2rem;border:1px dashed #33405f;background:radial-gradient(circle at 50% 40%,#161c30,#0e111b);display:flex;align-items:center;justify-content:center;color:var(--dim);touch-action:none;text-align:center;padding:1rem}.dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:.6rem;max-width:15rem;margin:0 auto 1rem}.dpad button{aspect-ratio:1;border-radius:1rem;border:1px solid var(--line);background:var(--card);color:var(--txt);font-size:1.4rem}.dpad .x{visibility:hidden}.keys{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem;margin-bottom:1rem}.keys button{padding:.8rem 0;border-radius:.8rem;border:1px solid var(--line);background:var(--card);color:var(--txt)}
 .toast{position:fixed;left:50%;bottom:5.5rem;transform:translateX(-50%);background:#222a44;padding:.6rem 1rem;border-radius:2rem;font-size:.9rem;z-index:9;opacity:0;transition:opacity .2s;pointer-events:none}.toast.on{opacity:1}.hide{display:none!important}.now{font-size:1.25rem;font-weight:700}.sub{color:var(--dim);font-size:.85rem}
-</style></head><body>
+</style><style>
+.sv-card{background:var(--card);border:1px solid var(--line);border-radius:1.1rem;padding:1rem;margin-bottom:.9rem}.sv-top{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}.sv-name{font-size:1.15rem;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sv-chip{font-size:.72rem;font-weight:700;padding:.2rem .6rem;border-radius:2rem;background:#2a2f44;color:#cbd2ee}.sv-chip.run{background:#14532d;color:#86efac}.sv-chip.start{background:#713f12;color:#fde68a}.sv-chip.bad{background:#7f1d1d;color:#fecaca}
+.sv-meta{color:var(--dim);font-size:.85rem;margin:.35rem 0 .1rem}.sv-btns{display:flex;gap:.5rem;margin-top:.7rem}.sv-btns .btn{margin-top:0;padding:.75rem .4rem}
+.sv-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;margin:.8rem 0 .2rem}.sv-stat{background:rgba(255,255,255,.05);border-radius:.8rem;padding:.6rem .7rem}.sv-stat small{display:block;color:var(--dim);font-size:.65rem;letter-spacing:.08em;text-transform:uppercase}.sv-stat b{font-size:1rem}
+.sv-log{font:12px/1.45 ui-monospace,Consolas,monospace;background:#05060d;border:1px solid var(--line);border-radius:.8rem;padding:.6rem;height:42vh;overflow-y:auto;white-space:pre-wrap;word-break:break-word;color:#cfd8ea}
+.sv-pl{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.4rem}.sv-pl span{background:rgba(255,255,255,.08);padding:.3rem .7rem;border-radius:2rem;font-size:.85rem}
+.sv-cmd{display:flex;gap:.5rem;margin-top:.6rem}.sv-cmd input{flex:1}.sv-cmd .btn{width:auto;margin:0;padding:.7rem 1rem}
+.sv-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:.8rem}.sv-head h3{margin:0}.sv-bell{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:2rem;padding:.4rem .8rem;font-size:.85rem}
+</style>
+</head><body>
 <div id="app">
 <div id="login" class="login hide"><h1>SKBox</h1><p>Enter the PIN shown in SKBox &gt; Settings &gt; Phone companion.</p><input id="pin" class="pin" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="off"><button class="btn" id="go">Connect</button><div class="err" id="err"></div></div>
 <div id="shell" class="hide" style="display:flex;flex-direction:column;height:100%">
 <header><span class="dot" id="dot"></span><b id="title">SKBox</b><span class="sub" id="clock"></span></header>
 <main id="main"></main>
-<nav><button data-t="games" class="on"><i>&#127918;</i>Games</button><button data-t="play"><i>&#9654;</i>Playing</button><button data-t="pad"><i>&#128433;</i>Trackpad</button><button data-t="keys"><i>&#9000;</i>Keys</button></nav>
+<nav><button data-t="games" class="on"><i>&#127918;</i>Games</button><button data-t="play"><i>&#9654;</i>Playing</button><button data-t="srv" id="navsrv" style="display:none"><i>&#128421;</i>Servers</button><button data-t="pad"><i>&#128433;</i>Trackpad</button><button data-t="keys"><i>&#9000;</i>Keys</button></nav>
 </div></div><div class="toast" id="toast"></div>
 <script>
 (function () {
@@ -30,10 +40,73 @@ main{flex:1;min-height:0;overflow-y:auto;padding:1rem}nav{display:flex;border-to
   function showLogin(msg) { tok = ''; localStorage.removeItem('sk_tok'); $('#shell').classList.add('hide'); $('#login').classList.remove('hide'); $('#err').textContent = msg || ''; }
   $('#go').onclick = function () { var pin = $('#pin').value.trim(); api('/api/login', { pin: pin, name: (/iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Phone') }).then(function (r) { if (r.ok) { tok = r.token; localStorage.setItem('sk_tok', tok); start(); } else $('#err').textContent = r.error || 'That did not work.'; }).catch(function () { $('#err').textContent = 'Could not reach SKBox.'; }); };
   $('#pin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#go').click(); });
-  Array.prototype.forEach.call(document.querySelectorAll('nav button'), function (b) { b.onclick = function () { tab = b.dataset.t; Array.prototype.forEach.call(document.querySelectorAll('nav button'), function (x) { x.classList.toggle('on', x === b); }); buzz(8); render(); }; });
-  function start() { $('#login').classList.add('hide'); $('#shell').classList.remove('hide'); poll(); }
-  function poll() { clearTimeout(poll.t); if (!tok) return; api('/api/state').then(function (s) { S = s; $('#dot').classList.add('on'); $('#title').textContent = s.name || 'SKBox'; if (document.activeElement && document.activeElement.id === 'srch') { return; } if (tab !== 'pad' && tab !== 'keys') render(); }).catch(function () { $('#dot').classList.remove('on'); }); poll.t = setTimeout(poll, 3000); }
+  Array.prototype.forEach.call(document.querySelectorAll('nav button'), function (b) { b.onclick = function () { tab = b.dataset.t; Array.prototype.forEach.call(document.querySelectorAll('nav button'), function (x) { x.classList.toggle('on', x === b); }); buzz(8); render(); if (tab === 'srv') refreshSrv(); }; });
+  function start() { $('#login').classList.add('hide'); $('#shell').classList.remove('hide'); poll(); evtLoop(); }
+  function poll() { clearTimeout(poll.t); if (!tok) return; api('/api/state').then(function (s) { S = s; $('#navsrv').style.display = s.servers === false ? 'none' : ''; $('#dot').classList.add('on'); $('#title').textContent = s.name || 'SKBox'; if (document.activeElement && document.activeElement.id === 'srch') { return; } if (tab !== 'pad' && tab !== 'keys') render(); }).catch(function () { $('#dot').classList.remove('on'); }); poll.t = setTimeout(poll, 3000); }
   setInterval(function () { var d = new Date(); $('#clock').textContent = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }, 5000);
+
+  // ===== Servers tab: your Minecraft servers (SKServers) from the phone =====
+  var SV = { list: [], open: '', lines: [], since: 0, primed: false, cmd: false, alerts: localStorage.getItem('sk_alerts') !== '0', sig: '', root: null };
+  function srvApi(op, extra) { var b = extra || {}; b.op = op; return api('/api/srv', b); }
+  function stCls(st) { return st === 'running' ? 'run' : st === 'starting' || st === 'stopping' ? 'start' : st === 'crashed' ? 'bad' : ''; }
+  function stTxt(st) { return { running: 'Running', starting: 'Starting', stopping: 'Stopping', stopped: 'Stopped', crashed: 'Crashed' }[st] || st; }
+  function gbT(b) { return b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.round(b / 1048576) + ' MB'; }
+  function upT(t) { if (!t) return ''; var m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; }
+  function srvCtl(id, act) {
+    var sv = SV.list.filter(function (x) { return x.id === id; })[0]; var name = sv ? sv.name : 'this server';
+    if ((act === 'stop' || act === 'restart') && sv && sv.players.length && !confirm(sv.players.length + ' player(s) are online on ' + name + '. ' + (act === 'stop' ? 'Stop' : 'Restart') + ' anyway?')) return;
+    toast(act === 'start' ? 'Starting\u2026' : act === 'stop' ? 'Stopping\u2026' : act === 'restart' ? 'Restarting\u2026' : 'Backing up\u2026'); buzz();
+    srvApi(act, { id: id }).then(function (r) { if (r && r.ok === false) toast(r.error || 'That did not work'); else if (act === 'backup') toast('Backup saved'); refreshSrv(); });
+  }
+  function refreshSrv() { return srvApi('list').then(function (r) { if (r && r.ok) { SV.list = r.list; SV.cmd = r.cmd; } else if (r && r.error) { SV.err = r.error; } if (tab === 'srv') renderSrv(); if (tab === 'srv' && SV.open) loadLog(); }); }
+  function loadLog() { var id = SV.open; return srvApi('log', { id: id }).then(function (r) { if (!r || !r.ok || SV.open !== id) return; var box = $('#svLog'); if (!box) return; var atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60; box.textContent = r.lines.join('\n') || 'Nothing yet.'; if (atEnd) box.scrollTop = box.scrollHeight; }); }
+  function srvButtons(sv) {
+    var on = sv.state === 'running' || sv.state === 'starting', h = '<div class="sv-btns">';
+    if (!on) h += '<button class="btn" data-a="start" data-id="' + esc(sv.id) + '">Start</button>'; else h += '<button class="btn alt" data-a="stop" data-id="' + esc(sv.id) + '">Stop</button><button class="btn alt" data-a="restart" data-id="' + esc(sv.id) + '">Restart</button>';
+    return h + '</div>';
+  }
+  function bindBtns(root) { Array.prototype.forEach.call(root.querySelectorAll('[data-a]'), function (b) { b.onclick = function () { srvCtl(b.dataset.id, b.dataset.a); }; }); Array.prototype.forEach.call(root.querySelectorAll('[data-open]'), function (b) { b.onclick = function () { SV.open = b.dataset.open; SV.sig = ''; SV.root = null; renderSrv(); loadLog(); }; }); }
+  function renderSrv() {
+    var m = $('#main'); if (!SV.root || !m.contains(SV.root)) { m.innerHTML = '<div id="srvRoot"></div>'; SV.root = $('#srvRoot'); SV.sig = ''; SV.built = ''; }
+    var R = SV.root;
+    if (!SV.open) {   // list
+      if (SV.built !== 'list') { SV.built = 'list'; R.innerHTML = '<div class="sv-head"><h3>My servers</h3><button class="sv-bell" id="svBell"></button></div><div id="svList"></div>'; $('#svBell').onclick = toggleAlerts; }
+      $('#svBell').textContent = SV.alerts ? '\ud83d\udd14 Alerts on' : '\ud83d\udd15 Alerts off';
+      var html = SV.err ? '<div class="sv-card"><div class="sub">' + esc(SV.err) + '</div></div>' : !SV.list.length ? '<div class="sv-card"><div class="sub">No servers yet. Make one in SKServers on the PC.</div></div>' : SV.list.map(function (sv) {
+        var on = sv.state === 'running';
+        return '<div class="sv-card"><div class="sv-top"><div class="sv-name">' + esc(sv.name) + '</div><span class="sv-chip ' + stCls(sv.state) + '">' + stTxt(sv.state) + '</span></div><div class="sv-meta">' + esc(sv.typeName + ' ' + sv.version) + (on ? ' \u00b7 ' + sv.players.length + (sv.maxPlayers ? '/' + sv.maxPlayers : '') + ' online' + (sv.cpu != null ? ' \u00b7 CPU ' + Math.round(sv.cpu) + '%' : '') : '') + '</div>' + (sv.error ? '<div class="sub" style="color:#fca5a5">' + esc(sv.error) + '</div>' : '') + srvButtons(sv).replace('</div>', '<button class="btn alt" data-open="' + esc(sv.id) + '">Open</button></div>') + '</div>';
+      }).join('');
+      if (html !== SV.sig) { SV.sig = html; $('#svList').innerHTML = html; bindBtns($('#svList')); }
+      return;
+    }
+    var sv = SV.list.filter(function (x) { return x.id === SV.open; })[0]; if (!sv) { SV.open = ''; SV.built = ''; renderSrv(); return; }
+    if (SV.built !== 'detail:' + sv.id) {
+      SV.built = 'detail:' + sv.id; SV.sig = '';
+      R.innerHTML = '<div class="sv-head"><button class="sv-bell" id="svBack">\u2190 Servers</button><button class="sv-bell" id="svBell"></button></div><div id="svTop"></div><div class="sv-card"><h4 style="margin:0 0 .4rem;color:var(--dim);font-size:.75rem;letter-spacing:.08em;text-transform:uppercase">Online now</h4><div class="sv-pl" id="svPl"></div></div><div class="sv-card"><h4 style="margin:0 0 .5rem;color:var(--dim);font-size:.75rem;letter-spacing:.08em;text-transform:uppercase">Console</h4><div class="sv-log" id="svLog">Loading\u2026</div><div id="svCmd"></div></div>';
+      $('#svBack').onclick = function () { SV.open = ''; SV.built = ''; SV.sig = ''; renderSrv(); }; $('#svBell').onclick = toggleAlerts;
+      var cm = $('#svCmd'); if (SV.cmd) { cm.innerHTML = '<div class="sv-cmd"><input id="svIn" placeholder="Command, like whitelist add Steve" autocapitalize="none" autocomplete="off" spellcheck="false"><button class="btn" id="svSend">Send</button></div>'; var send = function () { var v = $('#svIn').value.trim(); if (!v) return; srvApi('cmd', { id: sv.id, text: v }).then(function (r) { if (r && r.ok === false) toast(r.error || 'That did not work'); else { $('#svIn').value = ''; buzz(); setTimeout(loadLog, 500); } }); }; $('#svSend').onclick = send; $('#svIn').addEventListener('keydown', function (e) { if (e.key === 'Enter') send(); }); } else cm.innerHTML = '<div class="sub" style="margin-top:.6rem">Commands from the phone are off. Turn them on in SKBox: Settings \u203a Phone companion.</div>';
+    }
+    $('#svBell').textContent = SV.alerts ? '\ud83d\udd14 Alerts on' : '\ud83d\udd15 Alerts off';
+    var on = sv.state === 'running', mx = sv.ram * 1048576;
+    var top = '<div class="sv-card"><div class="sv-top"><div class="sv-name">' + esc(sv.name) + '</div><span class="sv-chip ' + stCls(sv.state) + '">' + stTxt(sv.state) + '</span></div><div class="sv-meta">' + esc(sv.typeName + ' ' + sv.version) + (on ? ' \u00b7 up ' + upT(sv.startedAt) : '') + '</div>' + (sv.error ? '<div class="sub" style="color:#fca5a5">' + esc(sv.error) + '</div>' : '') +
+      (on ? '<div class="sv-stats"><div class="sv-stat"><small>Players</small><b>' + sv.players.length + (sv.maxPlayers ? ' / ' + sv.maxPlayers : '') + '</b></div><div class="sv-stat"><small>CPU</small><b>' + (sv.cpu != null ? Math.round(sv.cpu) + '%' : '\u2014') + '</b></div><div class="sv-stat"><small>Memory</small><b>' + (sv.mem != null ? gbT(sv.mem) : '\u2014') + '</b></div></div>' : '') +
+      srvButtons(sv).replace('</div>', (sv.state === 'running' || sv.state === 'stopped' ? '<button class="btn alt" data-a="backup" data-id="' + esc(sv.id) + '">Back up</button>' : '') + '</div>') + '</div>';
+    if (top !== SV.sig) { SV.sig = top; $('#svTop').innerHTML = top; bindBtns($('#svTop')); }
+    $('#svPl').innerHTML = on && sv.players.length ? sv.players.map(function (n) { return '<span>' + esc(n) + '</span>'; }).join('') : '<div class="sub">' + (on ? 'Nobody online.' : 'The server is not running.') + '</div>';
+  }
+  function toggleAlerts() { SV.alerts = !SV.alerts; localStorage.setItem('sk_alerts', SV.alerts ? '1' : '0'); if (SV.alerts && 'Notification' in window && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} } toast(SV.alerts ? 'Alerts on' : 'Alerts off'); renderSrv(); }
+  function alertFor(e) {
+    var important = e.kind === 'crash', show = important || (SV.alerts && (e.kind === 'join' || e.kind === 'ready' || e.kind === 'auto'));
+    if (!show) return; var title = e.name || 'Server', body = e.msg || '';
+    toast(title + ': ' + body); if (important) buzz([200, 100, 200]); else buzz(10);
+    try { if ('Notification' in window && Notification.permission === 'granted' && document.hidden && (important || SV.alerts)) new Notification(title, { body: body }); } catch (x) {}
+    if (tab === 'srv') refreshSrv();
+  }
+  function evtLoop() {
+    clearTimeout(evtLoop.t); if (!tok) return;
+    var go = S && S.servers === false ? Promise.resolve() : srvApi('events', { since: SV.since }).then(function (r) { if (!r || !r.ok) return; if (!SV.primed) { SV.primed = true; SV.since = r.seq; return; } (r.list || []).forEach(alertFor); SV.since = r.seq; });
+    Promise.resolve(go).catch(function () {}).then(function () { if (tab === 'srv' && (!S || S.servers !== false)) return refreshSrv(); }).catch(function () {}).then(function () { evtLoop.t = setTimeout(evtLoop, 3000); });
+  }
   function el(h) { var d = document.createElement('div'); d.innerHTML = h; return d.firstChild; }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function render() {
@@ -53,6 +126,8 @@ main{flex:1;min-height:0;overflow-y:auto;padding:1rem}nav{display:flex;border-to
       Array.prototype.forEach.call(m.querySelectorAll('[data-v]'), function (b) { b.onclick = function () { api('/api/volume', { dir: b.dataset.v }); buzz(8); }; });
       Array.prototype.forEach.call(m.querySelectorAll('[data-q]'), function (b) { b.onclick = function () { api('/api/queue', { op: 'remove', id: b.dataset.id }).then(poll); }; });
       Array.prototype.forEach.call(m.querySelectorAll('[data-p]'), function (b) { b.onclick = function () { if (confirm('Really ' + b.dataset.p + ' the PC?')) api('/api/power', { what: b.dataset.p, confirm: true }).then(function (r) { toast(r.ok ? 'Done' : (r.error || 'Not allowed')); }); }; });
+    } else if (tab === 'srv') {
+      renderSrv();
     } else if (tab === 'pad') {
       m.innerHTML = '<div class="pad" id="tp">Drag to move the mouse<br>Tap to click \u00B7 two fingers: right click, drag to scroll<br>Double tap and hold to drag</div><div class="row" style="margin-top:.8rem"><button class="btn alt" id="lc">Left click</button><button class="btn alt" id="rc">Right click</button></div>'; trackpad($('#tp'));
       $('#lc').onclick = function () { api('/api/click', { button: 0 }); buzz(); }; $('#rc').onclick = function () { api('/api/click', { button: 2 }); buzz(); };

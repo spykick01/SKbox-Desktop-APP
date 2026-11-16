@@ -55,6 +55,7 @@ class Companion {
     const b = q.method === 'POST' ? await this.body(q) : {}, c = this.o;
     switch (p) {
       case '/api/state': return this.json(r, 200, Object.assign({ ok: true }, c.state()));
+      case '/api/srv': return this.json(r, 200, c.servers ? await c.servers(String(b.op || ''), b) : { ok: false, error: 'Servers are not available here.' });
       case '/api/logout': this.tokens.delete(String(q.headers['x-sk-token'])); return this.json(r, 200, { ok: true });
       case '/api/launch': return this.json(r, 200, await c.launch(String(b.id || '')));
       case '/api/close': return this.json(r, 200, await c.close());

@@ -171,7 +171,10 @@ app.on('will-quit', () => { party.close(); try { playit.stop(); } catch {} });
 const setupMod = require('./lib/setup').create({ store, version: app.getVersion(), desktop: () => app.getPath('desktop') });
 let serversQuitting = false;
 app.on('before-quit', e => { if (serversQuitting || !servers.anyRunning()) return; e.preventDefault(); serversQuitting = true; servers.stopAll(20000).finally(() => app.quit()); });   // let the servers save their worlds first
-ipcMain.handle('extras:do', async (_e, n, a) => { n = String(n || ''); let r = await plus.run(n, a); if (r === null) r = await roms.run(n, a); if (r === null) r = await gameinfo.run(n, a); if (r === null) r = await servers.run(n, a); if (r === null) r = await playit.run(n, a); if (r === null) r = await appstore.run(n, a); if (r === null) r = await setupMod.run(n, a); return r !== null ? r : extras.run(n, a); });
+// Save Vault: automatic backups of game saves (src/lib/vault.js)
+const vault = require('./lib/vault').create({ store, dir: app.getPath('userData'), apps: () => { const x = store.read('apps', []); return Array.isArray(x) ? x : []; }, running: id => !!(game && game.id === id), send, env: { appdata: app.getPath('appData'), localappdata: process.env.LOCALAPPDATA || '', documents: app.getPath('documents'), home: app.getPath('home') } });
+setInterval(() => { try { vault.tick(game); } catch {} }, 60000).unref();
+ipcMain.handle('extras:do', async (_e, n, a) => { n = String(n || ''); let r = await plus.run(n, a); if (r === null) r = await roms.run(n, a); if (r === null) r = await gameinfo.run(n, a); if (r === null) r = await servers.run(n, a); if (r === null) r = await vault.run(n, a); if (r === null) r = await playit.run(n, a); if (r === null) r = await appstore.run(n, a); if (r === null) r = await setupMod.run(n, a); return r !== null ? r : extras.run(n, a); });
 // The main SKBox window must not react to the controller while the SK menu is in front.
 function lockUI() { try { if (win && !win.isDestroyed()) win.webContents.send('input-lock', !!overlayOpen); if (helper && helper.ready) helper.padIn(padTest || overlayOpen); } catch {} }
 const splitArgs = s => (String(s || '').match(/"[^"]*"|\S+/g) || []).map(x => x.replace(/^"|"$/g, ''));
@@ -298,7 +301,7 @@ async function winCleanup() {
 function restartHelper() { try { helper && helper.stop(); } catch {} helper = null; startHelper(); }
 function statsTouch(id, ms) { if (!id) return; const st = store.read('stats', {}), x = st[id] || (st[id] = { last: 0, ms: 0, n: 0 }); x.last = Date.now(); if (ms) { x.ms += ms; x.best = Math.max(x.best || 0, ms); } else x.n++; store.write('stats', st); }
 function endGame() {
-  if (!game) return; try { stopGameWatchers(game); } catch {} try { statsTouch(game.id, Math.max(0, Date.now() - game.startedAt)); } catch {} try { extras.onGameEnd(game.name, Date.now() - game.startedAt); } catch {} try { const g0 = game, ms0 = Date.now() - game.startedAt; plus.onGameEnd(g0, ms0); plus.post(g0.app); plus.restoreProfile(); plus.after(g0, ms0, g0.app); plus.checkMilestones(); try { if (g0.app && g0.app.saves && g0.app.saves.onClose) plus.backupSaves(g0.app, 'close'); } catch {} const nx = plus.queuePeek(); if (nx && store.read('settings', {}).queuePrompt !== false && !plus.pending()) setTimeout(() => send('queue:next', nx), 2500); } catch {} game = null; closeBackdrop(); closeOverlay(false); if (helper) helper.unwatch();
+  if (!game) return; try { stopGameWatchers(game); } catch {} try { statsTouch(game.id, Math.max(0, Date.now() - game.startedAt)); } catch {} try { extras.onGameEnd(game.name, Date.now() - game.startedAt); } catch {} try { const g0 = game, ms0 = Date.now() - game.startedAt; plus.onGameEnd(g0, ms0); plus.post(g0.app); plus.restoreProfile(); plus.after(g0, ms0, g0.app); plus.checkMilestones(); try { if (g0.app && g0.app.saves && g0.app.saves.onClose && !vault.handles(g0.app)) plus.backupSaves(g0.app, 'close'); } catch {} try { vault.onClose(g0.app || (store.read('apps', []) || []).find(x => x.id === g0.id)); } catch {} const nx = plus.queuePeek(); if (nx && store.read('settings', {}).queuePrompt !== false && !plus.pending()) setTimeout(() => send('queue:next', nx), 2500); } catch {} game = null; closeBackdrop(); closeOverlay(false); if (helper) helper.unwatch();
   send('game:state', null); comeBack();
 }
 ipcMain.handle('game:state', () => gameState());
@@ -334,7 +337,8 @@ async function launchApp(a) {
     if (!isUrl && !fs.existsSync(target)) return { ok: false, error: 'File not found: ' + target };
     game = { id: a.id, name: a.name || path.basename(target), exe: target, cover: a.cover || '', startedAt: Date.now(), pid: 0, wpid: 0, hwnd: '', mode: emuMode(target, a) || (store.read('settings', {}).emuMax === false && gameMode(a.fs) !== 'off' ? 'autox' : gameMode(a.fs)), noWindow: false, exited: false };
     game.app = a; try { plus.queueRemove(a.id); plus.applyProfile(a); } catch {}
-    try { if (a.saves && a.saves.onLaunch) plus.backupSaves(a, 'launch'); } catch {}
+    try { if (a.saves && a.saves.onLaunch && !vault.handles(a)) plus.backupSaves(a, 'launch'); } catch {}
+    try { vault.onLaunch(a); } catch {}
     try { extras.onGameStart(); } catch {}
     statsTouch(a.id, 0);
     try { await plus.pre(a); } catch {}
@@ -622,11 +626,27 @@ function companionInit() {
   const { Companion } = require('./lib/companion'), appsNow = () => { const a = store.read('apps', []); return (Array.isArray(a) ? a : a.apps || []).filter(x => x && x.kind !== 'bapp'); };
   companion = new Companion({
     webFile: path.join(__dirname, '..', 'renderer', 'companion', 'index.html'), hin,
-    state: () => ({ name: os.hostname(), game: game ? { id: game.id, name: game.name, startedAt: game.startedAt } : null, apps: appsNow().map(a => ({ id: a.id, name: a.name, cover: !!a.cover, kind: a.kind || '' })), queue: plus.queueList().map(q => ({ id: q.id, name: q.name })), power: store.read('settings', {}).companionPower === true }),
+    state: () => ({ name: os.hostname(), game: game ? { id: game.id, name: game.name, startedAt: game.startedAt } : null, apps: appsNow().map(a => ({ id: a.id, name: a.name, cover: !!a.cover, kind: a.kind || '' })), queue: plus.queueList().map(q => ({ id: q.id, name: q.name })), power: store.read('settings', {}).companionPower === true, servers: store.read('settings', {}).companionServers !== false, srvCmd: store.read('settings', {}).companionServerCmd === true }),
     launch: async id => { const a = appsNow().find(x => x.id === id); if (!a) return { ok: false, error: 'That app is gone.' }; if (game) return { ok: false, error: 'A game is already running.' }; return await launchApp(a); },
     close: () => closeGameResult(), menu: () => { try { toggleOverlay(); } catch {} },
     queue: async (op, id) => { if (op === 'add') return plus.queueAdd(id); if (op === 'remove') return plus.queueRemove(id); if (op === 'top') { const r = plus.queueAdd(id); if (!r.ok) return r; await plus.run('queueTop', id); return { ok: true }; } return { ok: false }; },
     volume: d => sysVolume(d), powerAllowed: () => store.read('settings', {}).companionPower === true,
+    // servers on the phone: only these few actions, only when the setting is on, and commands only when that is turned on separately
+    servers: async (op, b) => {
+      const st = store.read('settings', {}); if (st.companionServers === false) return { ok: false, error: 'Server control from the phone is turned off in SKBox (Settings > Phone companion).' };
+      const id = String((b && b.id) || '').slice(0, 40);
+      switch (op) {
+        case 'list': { const r = await servers.run('sksList', {}); return { ok: true, cmd: st.companionServerCmd === true, list: ((r && r.list) || []).map(x => ({ id: x.id, name: x.name, state: x.state, typeName: x.typeName, version: x.version, players: x.players || [], maxPlayers: x.maxPlayers || 0, cpu: x.stats ? x.stats.cpu : null, mem: x.stats ? x.stats.mem : null, ram: x.ram, startedAt: x.startedAt, error: x.error || '', missing: !!x.missing })) }; }
+        case 'start': return await servers.run('sksStart', { id });
+        case 'stop': return await servers.run('sksStop', { id });
+        case 'restart': return await servers.run('sksRestart', { id });
+        case 'backup': return await servers.run('sksBackupNow', { id });
+        case 'log': { const r = await servers.run('sksLog', { id }); return { ok: !!(r && r.ok), lines: ((r && r.lines) || []).slice(-80).map(l => String(l).slice(0, 300)) }; }
+        case 'events': { const r = await servers.run('sksEvents', { since: +(b && b.since) || 0 }); return { ok: true, seq: r.seq, list: (r.list || []).map(e => ({ seq: e.seq, t: e.t, id: e.id, name: e.name, kind: e.kind, msg: String(e.msg || '').slice(0, 200) })) }; }
+        case 'cmd': { if (st.companionServerCmd !== true) return { ok: false, error: 'Commands from the phone are off. Turn them on in SKBox: Settings > Phone companion.' }; const text = String((b && b.text) || '').trim().replace(/^\//, '').slice(0, 200); if (!text || /[\r\n]/.test(text)) return { ok: false, error: 'Type one command.' }; return await servers.run('sksCmd', { id, text }); }
+        default: return { ok: false, error: 'Unknown action.' };
+      }
+    },
     power: w => { if (w === 'lock') plus.lockPc(); else plus.power('sleep'); },
     coverFile: id => { const a = appsNow().find(x => x.id === id); if (!a || !a.cover) return ''; const f = path.resolve(String(a.cover).replace(/^file:\/\/\/?/i, '')); return f.startsWith(path.resolve(COVER_DIR()) + path.sep) && /\.(png|jpe?g|webp)$/i.test(f) && fs.existsSync(f) ? f : ''; },
     onChange: () => send('companion:state', companion.state())
