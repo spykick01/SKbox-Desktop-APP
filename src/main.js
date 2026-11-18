@@ -174,7 +174,9 @@ app.on('before-quit', e => { if (serversQuitting || !servers.anyRunning()) retur
 // Save Vault: automatic backups of game saves (src/lib/vault.js)
 const vault = require('./lib/vault').create({ store, dir: app.getPath('userData'), apps: () => { const x = store.read('apps', []); return Array.isArray(x) ? x : []; }, running: id => !!(game && game.id === id), send, env: { appdata: app.getPath('appData'), localappdata: process.env.LOCALAPPDATA || '', documents: app.getPath('documents'), home: app.getPath('home') } });
 setInterval(() => { try { vault.tick(game); } catch {} }, 60000).unref();
-ipcMain.handle('extras:do', async (_e, n, a) => { n = String(n || ''); let r = await plus.run(n, a); if (r === null) r = await roms.run(n, a); if (r === null) r = await gameinfo.run(n, a); if (r === null) r = await servers.run(n, a); if (r === null) r = await vault.run(n, a); if (r === null) r = await playit.run(n, a); if (r === null) r = await appstore.run(n, a); if (r === null) r = await setupMod.run(n, a); return r !== null ? r : extras.run(n, a); });
+const libcheck = require('./lib/libcheck');
+ipcMain.handle('extras:do', async (_e, n, a) => {
+  if (n === 'libScan') return libcheck.check(a && a.apps); n = String(n || ''); let r = await plus.run(n, a); if (r === null) r = await roms.run(n, a); if (r === null) r = await gameinfo.run(n, a); if (r === null) r = await servers.run(n, a); if (r === null) r = await vault.run(n, a); if (r === null) r = await playit.run(n, a); if (r === null) r = await appstore.run(n, a); if (r === null) r = await setupMod.run(n, a); return r !== null ? r : extras.run(n, a); });
 // The main SKBox window must not react to the controller while the SK menu is in front.
 function lockUI() { try { if (win && !win.isDestroyed()) win.webContents.send('input-lock', !!overlayOpen); if (helper && helper.ready) helper.padIn(padTest || overlayOpen); } catch {} }
 const splitArgs = s => (String(s || '').match(/"[^"]*"|\S+/g) || []).map(x => x.replace(/^"|"$/g, ''));
@@ -636,7 +638,7 @@ function companionInit() {
       const st = store.read('settings', {}); if (st.companionServers === false) return { ok: false, error: 'Server control from the phone is turned off in SKBox (Settings > Phone companion).' };
       const id = String((b && b.id) || '').slice(0, 40);
       switch (op) {
-        case 'list': { const r = await servers.run('sksList', {}); return { ok: true, cmd: st.companionServerCmd === true, list: ((r && r.list) || []).map(x => ({ id: x.id, name: x.name, state: x.state, typeName: x.typeName, version: x.version, players: x.players || [], maxPlayers: x.maxPlayers || 0, cpu: x.stats ? x.stats.cpu : null, mem: x.stats ? x.stats.mem : null, ram: x.ram, startedAt: x.startedAt, error: x.error || '', missing: !!x.missing })) }; }
+        case 'list': { const r = await servers.run('sksList', {}); return { ok: true, cmd: st.companionServerCmd === true, list: ((r && r.list) || []).map(x => ({ id: x.id, name: x.name, state: x.state, typeName: x.typeName, version: x.version, players: x.players || [], maxPlayers: x.maxPlayers || 0, cpu: x.stats ? x.stats.cpu : null, mem: x.stats ? x.stats.mem : null, tps: x.tps == null ? null : x.tps, ram: x.ram, startedAt: x.startedAt, error: x.error || '', missing: !!x.missing })) }; }
         case 'start': return await servers.run('sksStart', { id });
         case 'stop': return await servers.run('sksStop', { id });
         case 'restart': return await servers.run('sksRestart', { id });
@@ -690,7 +692,7 @@ async function remoteCreateSession({ sid, name, offer }) {
   await ensureRemoteWin(); const cfg = rset();
   const p = new Promise((resolve, reject) => { const t = setTimeout(() => { delete answers[sid]; reject(new Error('The PC took too long to start the stream.')); }, 20000); answers[sid] = { resolve: d => { clearTimeout(t); delete answers[sid]; d && d.error ? reject(new Error(d.error)) : resolve(d); } }; });
   remoteWin.webContents.executeJavaScript('window.__skhostOffer(' + JSON.stringify({ sid, offer, cfg }) + ')', true).catch(() => {});
-  const ans = await p; startMapper(); remoteStats = null; setRemoteLive(true);
+  const ans = await p; startMapper(); remoteStats = null; setRemoteLive(true); remoteSess = { t: Date.now(), name: String(name || 'A device').slice(0, 40), game: game ? game.name : '', trusted: store.read('settings', {}).remoteTrusted === true };
   try { notify('Remote play', name + ' connected to SKBox'); try { extras.onRemoteJoin(); } catch {}; } catch {}
   return ans;
 }
@@ -714,6 +716,7 @@ function remoteFixFs() {   // manual: fit the window, then the same ladder, from
   fixStage = Math.min(fixStage, 1); fixTold = false; remoteLadder();
 }
 function remoteEndSession() {
+  if (remoteSess) { try { const h = store.read('remoteHistory', []); h.unshift({ t: remoteSess.t, name: remoteSess.name, mins: Math.round((Date.now() - remoteSess.t) / 60000), game: remoteSess.game, trusted: remoteSess.trusted }); store.write('remoteHistory', h.slice(0, 40)); } catch {} remoteSess = null; }
   const wasLive = remoteLive; setRemoteLive(false); if (wasLive && game && store.read('settings', {}).gameTaskbar && helper && helper.ready) setTimeout(() => helper.taskbar(true), 400); if (wasLive) { try { extras.onRemoteLeft(); } catch {} }
   frozenCount = 0; frozenTold = false; fixStage = 0; badCount = 0; remoteSrc = 'screen'; stopMapper(); remoteStats = null; hin('IR');
   try { if (remoteWin && !remoteWin.isDestroyed()) remoteWin.webContents.send('remote:kick'); } catch {}
@@ -725,6 +728,9 @@ function remoteInit() {
   remote.on('ended', (c, why) => { try { notify('Remote play', (c && c.name ? c.name + ' disconnected' : 'Disconnected')); } catch {} });
   return remote;
 }
+let remoteSess = null;   // the Remote play session that is running right now (for the history list)
+ipcMain.handle('remote:history', () => store.read('remoteHistory', []));
+ipcMain.handle('remote:history-clear', () => { store.write('remoteHistory', []); return true; });
 ipcMain.handle('remote:state', () => remoteState());
 const setRemote = async on => {
   if (!isWin) return { ok: false, error: 'Remote play host needs Windows.' };

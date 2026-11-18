@@ -86,6 +86,9 @@ function inspectJar(file) {
 
 function create(ctx) {
   const F = ctx.fetch || ((u, o) => fetch(u, o)), now = () => (ctx.now ? ctx.now() : Date.now());
+  // a small feed of things that happened (crashes, joins, automation), kept in memory; the phone page polls it for alerts
+  const events = []; let evSeq = 0;
+  const evt = (id, kind, msg) => { let nm = ''; try { const sv = find(id); nm = sv ? sv.name : ''; } catch {} const e = { seq: ++evSeq, t: now(), id, name: nm, kind, msg }; events.push(e); if (events.length > 300) events.shift(); try { send('sks:event', e); } catch {} return e; };
   // Where SKBox keeps servers, their backups and the Java it downloads. By default inside SKBox's own data folder (usually on C:), but you can point it at
   // another drive (Settings stores it as 'sksBase'). Everything below reads these at call time, so changing the base takes effect straight away.
   const defBase = ctx.dir; let base = defBase, root, javaRoot, backupRoot, indexFile, movingBase = false;
@@ -99,7 +102,7 @@ function create(ctx) {
   const find = id => read().find(s => s.id === id);
   const update = (id, fn) => { const a = read(), i = a.findIndex(s => s.id === id); if (i < 0) return null; fn(a[i]); write(a); return a[i]; };
   const dirOf = s => s.path ? s.path : path.join(root, s.folder);   // a server SKBox made lives in its own folder; an imported one can stay where it is
-  const SIDE = '.skbox-server.json'; let sideCache = {};
+  const SIDE = '.skbox-server.json'; let sideCache = {}; const TPS_RE = /TPS from last 1m, 5m, 15m:\s*\*?([\d.]+)/i;
   const sidecarOf = s => ({ skbox: 'server', v: 1, id: s.id, name: s.name, type: s.type, version: s.version, build: s.build || '', ram: s.ram, port: s.port, java: s.java, jar: s.jar || '', plugDir: s.plugDir || '', autoRestart: s.autoRestart !== false, backupOnStop: !!s.backupOnStop, restartAt: s.restartAt || '', motd: s.motd || '' });
   function mirror(a) {   // a second copy of the server list, plus a small file inside each server folder: enough to rebuild the list if SKBox's own settings file were ever lost
     try { fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(indexFile + '.tmp', JSON.stringify({ v: 1, servers: a })); fs.renameSync(indexFile + '.tmp', indexFile); } catch (_) {}
@@ -196,7 +199,7 @@ function create(ctx) {
   const portFree = port => new Promise(res => { const s = net.createServer(); s.once('error', () => res(false)); s.once('listening', () => s.close(() => res(true))); s.listen(port, '0.0.0.0'); });
   const lanIps = () => { const o = []; const n = os.networkInterfaces(); Object.keys(n).forEach(k => (n[k] || []).forEach(a => { if (a.family === 'IPv4' && !a.internal && !/^169\.254\./.test(a.address)) o.push(a.address); })); return o; };
   const iconOf = s => { try { const f = path.join(dirOf(s), 'server-icon.png'); return fs.existsSync(f) ? f : ''; } catch { return ''; } };
-  const view = s => { const r = rt(s.id); return Object.assign({}, s, { icon: iconOf(s), inPlace: !!s.path, missing: !fs.existsSync(dirOf(s)),  state: r.state, players: Array.from(r.players), startedAt: r.startedAt || 0, maxPlayers: r.maxPlayers || 0, stats: r.stats ? { cpu: r.stats.cpu, mem: r.stats.mem } : null, error: r.err || '', progress: r.prog || null, pendingCount: Object.keys(s.pending || {}).length, typeName: typeOf(s).name, pluginDir: typeOf(s).dir, canPlugins: !!typeOf(s).dir, mc: s.version }); };
+  const view = s => { const r = rt(s.id); return Object.assign({}, s, { icon: iconOf(s), inPlace: !!s.path, missing: !fs.existsSync(dirOf(s)),  state: r.state, players: Array.from(r.players), startedAt: r.startedAt || 0, tps: r.tps != null && r.proc ? r.tps : null, maxPlayers: r.maxPlayers || 0, stats: r.stats ? { cpu: r.stats.cpu, mem: r.stats.mem } : null, error: r.err || '', progress: r.prog || null, pendingCount: Object.keys(s.pending || {}).length, typeName: typeOf(s).name, pluginDir: typeOf(s).dir, canPlugins: !!typeOf(s).dir, mc: s.version }); };
   const list = () => ({ ok: true, root, base, list: read().map(view), ips: lanIps(), totalMB: Math.round(os.totalmem() / 1048576), freeMB: Math.round(os.freemem() / 1048576) });
   const emit = id => { const s = find(id); if (s) { const v = view(s); send('sks:state', v); if (ctx.onState) { try { ctx.onState(v); } catch (_) {} } } };
   const note = (title, body) => { try { ctx.notify && ctx.notify(title, body); } catch (_) {} };
@@ -232,9 +235,11 @@ function create(ctx) {
   };
   function watchLine(id, line) {
     const r = rt(id); let m;
-    if (/Done \([\d.,]+s\)! For help/.test(line)) { const was = r.state; r.state = 'running'; r.startedAt = r.startedAt || now(); emit(id); const sv = find(id); if (was !== 'running' && sv && sv.notifyReady !== false) note(sv.name + ' is ready', 'Players can join now.'); }
-    else if ((m = /\]: ([A-Za-z0-9_.]{1,32}) joined the game/.exec(line))) { r.players.add(m[1]); emit(id); const sv = find(id); if (sv && sv.notifyJoin) note(sv.name, m[1] + ' joined'); }
-    else if ((m = /\]: ([A-Za-z0-9_.]{1,32}) left the game/.exec(line))) { r.players.delete(m[1]); emit(id); }
+    { const tm = TPS_RE.exec(line); if (tm) { r.tps = Math.max(0, Math.min(20, +tm[1])); r.tpsAt = now(); } }
+    if (r.logWait && r.logWait.length) r.logWait = r.logWait.filter(w => { if (w.re.test(line)) { w.res(true); return false; } return true; });
+    if (/Done \([\d.,]+s\)! For help/.test(line)) { const was = r.state; r.state = 'running'; r.startedAt = r.startedAt || now(); emit(id); const sv = find(id); if (was !== 'running' && sv && sv.notifyReady !== false) note(sv.name + ' is ready', 'Players can join now.'); if (was !== 'running') evt(id, 'ready', (sv ? sv.name : 'The server') + ' is online'); }
+    else if ((m = /\]: ([A-Za-z0-9_.]{1,32}) joined the game/.exec(line))) { r.players.add(m[1]); emit(id); const sv = find(id); evt(id, 'join', m[1] + ' joined'); if (sv && sv.notifyJoin) note(sv.name, m[1] + ' joined'); }
+    else if ((m = /\]: ([A-Za-z0-9_.]{1,32}) left the game/.exec(line))) { r.players.delete(m[1]); emit(id); evt(id, 'leave', m[1] + ' left'); }
     else if (/FAILED TO BIND TO PORT|Address already in use/i.test(line)) r.err = 'That port is already in use. Close whatever uses it or pick another port.';
     else if (/You need to agree to the EULA/i.test(line)) r.err = 'The Minecraft EULA has not been accepted.';
     else if (/UnsupportedClassVersionError|requires running the server with Java/i.test(line)) r.err = 'This needs a newer Java. SKBox will download the right one next time you start it.';
@@ -251,16 +256,16 @@ function create(ctx) {
     const args = ['-Xms' + Math.min(s.ram, 1024) + 'M', '-Xmx' + s.ram + 'M', '-Dfile.encoding=UTF-8'].concat(String(s.jvm || '').split(/\s+/).filter(Boolean), ['-jar', jar, 'nogui']);
     let proc; try { proc = (ctx.spawn || cp.spawn)(j.path, args, { cwd: dir, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { setState(id, 'crashed', 'Could not start Java.'); return { ok: false, error: R.err }; }
     R.proc = proc; R.stopping = false; R.maxPlayers = maxPlayersOf(dir); startSampler(id, proc); pushLog(id, ['[SKServers] Starting ' + s.name + ' (' + typeOf(s).name + ' ' + s.version + ', ' + Math.round(s.ram / 1024 * 10) / 10 + ' GB)\u2026']);
-    const feed = () => { let buf = ''; return d => { buf += stripAnsi(d.toString('utf8')); const parts = buf.split('\n'); buf = parts.pop(); const lines = parts.map(l => l.slice(0, 2000)).filter(l => l.length); if (lines.length) { lines.forEach(l => watchLine(id, l)); pushLog(id, lines); } }; };
+    const feed = () => { let buf = ''; return d => { buf += stripAnsi(d.toString('utf8')); const parts = buf.split('\n'); buf = parts.pop(); const lines = parts.map(l => l.slice(0, 2000)).filter(l => l.length); if (lines.length) { lines.forEach(l => watchLine(id, l)); const show = R.tpsAsk && Date.now() - R.tpsAsk < 5000 ? lines.filter(l => !TPS_RE.test(l)) : lines; if (show.length) pushLog(id, show); } }; };
     if (proc.stdout) proc.stdout.on('data', feed()); if (proc.stderr) proc.stderr.on('data', feed()); if (proc.stdin) proc.stdin.on('error', () => {});
     proc.on('error', e => { stopSampler(id); R.proc = null; setState(id, 'crashed', 'Could not start Java: ' + String(e.message).slice(0, 100)); });
     proc.on('exit', code => {
       clearTimeout(R.killT); stopSampler(id); R.proc = null; R.players = new Set(); R.startedAt = 0; const wasStopping = R.stopping; R.stopping = false;
       pushLog(id, ['[SKServers] The server ' + (wasStopping ? 'stopped.' : 'closed (exit code ' + code + ').')]);
       if (wasStopping || code === 0) { applyPending(id); setState(id, 'stopped'); const w = R.waiters; R.waiters = []; (w || []).forEach(f => f()); const sv = find(id); if (sv && sv.backupOnStop && worlds(sv).length) backup(id).then(b => { pushLog(id, ['[SKServers] ' + (b.ok ? 'Backup saved: ' + b.file : 'Backup failed: ' + b.error)]); if (!b.ok) note(sv.name, 'The automatic backup did not work.'); }); return; }
-      const known = R.err; setState(id, 'crashed', known || 'The server closed unexpectedly (exit code ' + code + '). Check the console.'); const w = R.waiters; R.waiters = []; (w || []).forEach(f => f());
+      evt(id, 'crash', 'The server closed unexpectedly (exit code ' + code + ')'); const known = R.err; setState(id, 'crashed', known || 'The server closed unexpectedly (exit code ' + code + '). Check the console.'); const w = R.waiters; R.waiters = []; (w || []).forEach(f => f());
       const cur = find(id); const t = now(); R.restarts = R.restarts.filter(x => t - x < 600000);
-      if (cur && cur.autoRestart && R.restarts.length < 3 && !known) { R.restarts.push(t); pushLog(id, ['[SKServers] Restarting in 5 seconds (' + R.restarts.length + ' of 3)\u2026']); setTimeout(() => { if (rt(id).state === 'crashed') start(id); }, ctx.restartDelay == null ? 5000 : ctx.restartDelay); }
+      if (cur && cur.autoRestart && R.restarts.length < 3 && !known && !R.verifying) { R.restarts.push(t); pushLog(id, ['[SKServers] Restarting in 5 seconds (' + R.restarts.length + ' of 3)\u2026']); setTimeout(() => { if (rt(id).state === 'crashed') start(id); }, ctx.restartDelay == null ? 5000 : ctx.restartDelay); }
     });
     return { ok: true };
   }
@@ -551,18 +556,174 @@ function create(ctx) {
     return { ok: true, online: Array.from(rt(id).players), ops: j('ops.json').map(x => ({ name: x.name, level: x.level })), whitelist: j('whitelist.json').map(x => ({ name: x.name })), banned: j('banned-players.json').map(x => ({ name: x.name, reason: x.reason || '' })) };
   }
 
-  // ---------- scheduled restarts (with a warning in the game) ----------
+  // ---------- automation: scheduled backups, restarts with warnings, safe plugin updates ----------
   const hm = t => { const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(t || '')); return m ? +m[1] * 60 + +m[2] : -1; };
+  const EVERY = [1, 2, 3, 4, 6, 8, 12, 24];
+  const autoOf = s => { const a = s.auto || {}; return { backup: Object.assign({ on: false, everyH: 6, keep: 8, last: 0, stamp: 0 }, a.backup), restart: Object.assign({ on: false, times: [], warn: true, backupFirst: false }, a.restart), plugins: Object.assign({ on: false, every: 'weekly', safe: false, last: 0 }, a.plugins) }; };
+  const restartTimes = s => { const A = autoOf(s); const t = A.restart.on ? A.restart.times.slice() : []; if (s.restartAt && hm(s.restartAt) >= 0 && !t.includes(s.restartAt)) t.push(s.restartAt); return t.filter(x => hm(x) >= 0); };
+  const aLog = (id, kind, msg) => { update(id, x => { x.autoLog = (x.autoLog || []).concat([{ t: now(), k: kind, m: msg }]).slice(-40); }); pushLog(id, ['[SKServers] ' + msg]); evt(id, 'auto', msg); };
+  const worldStamp = s => { let m = 0; for (const n of worlds(s)) { try { m = Math.max(m, fs.statSync(path.join(dirOf(s), n, 'level.dat')).mtimeMs); } catch {} } return Math.round(m); };
+  const waitLog = (id, re, ms) => new Promise(res => { const R = rt(id), w = { re, res }; R.logWait = (R.logWait || []).concat([w]); setTimeout(() => { if (R.logWait) R.logWait = R.logWait.filter(x => x !== w); res(false); }, ms); });
+  const waitState = (id, want, ms) => new Promise(res => { const t0 = Date.now(); const iv = setInterval(() => { const R = rt(id); if (R.state === want) { clearInterval(iv); res(true); } else if (!R.proc && (R.state === 'crashed' || R.state === 'stopped') && Date.now() - t0 > 1500) { clearInterval(iv); res(false); } else if (Date.now() - t0 > ms) { clearInterval(iv); res(false); } }, ctx.pollMs || 400); });   // real time on purpose
+  async function backupNow(id, o) {   // works while the server runs (save-off, flush, copy, save-on) and while it is stopped
+    o = o || {}; const s = find(id), R = rt(id); if (!s) return { ok: false, error: 'That server is gone.' };
+    if (R.backing) return { ok: false, error: 'A backup is already running.' }; if (R.proc && R.state !== 'running') return { ok: false, error: 'Wait until the server has finished starting (or stopping).' };
+    const w = worlds(s); if (!w.length) return { ok: false, error: 'There is no world to back up yet. Start the server once first.' };
+    R.backing = true; const live = !!R.proc;
+    try {
+      let sz = 0; for (const n of w) sz += (await treeStats(path.join(dirOf(s), n))).bytes; const fr = freeOf(backupRoot); if (fr != null && sz * 1.1 > fr) return { ok: false, error: 'Not enough room on ' + driveOf(backupRoot) + ' for a backup (needs about ' + gbText(sz) + ', ' + gbText(fr) + ' free).' };
+      if (live) { await command(id, 'save-off'); await command(id, 'save-all flush'); await waitLog(id, /Saved the (game|world)|Saved the entire/i, ctx.saveWaitMs || 15000); }
+      fs.mkdirSync(bdir(id), { recursive: true }); const file = path.join(bdir(id), safeFile(s.name) + (o.auto ? '-auto' : '') + (o.tag ? '-' + o.tag : '') + '-' + stamp() + '.zip');
+      try { if (ctx.compress) await ctx.compress(w.map(n => path.join(dirOf(s), n)), file); else await ps('Compress-Archive -Path ' + w.map(n => psq(path.join(dirOf(s), n))).join(',') + ' -DestinationPath ' + psq(file) + ' -Force'); }
+      catch (e) { try { fs.unlinkSync(file); } catch {} return { ok: false, error: friendlyErr(e, backupRoot, 'The backup did not work') }; }
+      if (o.auto) { const keep = Math.max(1, Math.min(30, o.keep || 8)); listBackups(id).list.filter(b => /-auto-/.test(b.file)).slice(keep).forEach(b => { try { fs.unlinkSync(path.join(bdir(id), b.file)); } catch {} }); }
+      else { const keep = Math.max(1, Math.min(30, ctx.keepBackups || 5)); listBackups(id).list.filter(b => !/-auto-/.test(b.file)).slice(keep).forEach(b => { try { fs.unlinkSync(path.join(bdir(id), b.file)); } catch {} }); }
+      return { ok: true, file: path.basename(file), live };
+    } finally { if (live) { try { await command(id, 'save-on'); } catch {} } R.backing = false; }
+  }
+  async function restartCycle(id, backupFirst) {
+    await stop(id); if (backupFirst && worlds(find(id) || {}).length) { const b = await backupNow(id, { auto: true, tag: 'prerestart', keep: autoOf(find(id)).backup.keep }); if (!b.ok) aLog(id, 'backup', 'Backup before the restart failed: ' + b.error); else aLog(id, 'backup', 'Backed up before the restart: ' + b.file); }
+    return await start(id);
+  }
+  async function safeUpdate(id) {   // back up, update the plugins, start the server; if it will not start, put the old plugins back
+    const s = find(id), R = rt(id); if (!s) return { ok: false, error: 'That server is gone.' }; const bad = needPlugins(s); if (bad) return { ok: false, error: bad };
+    if (R.autoBusy) return { ok: false, error: 'SKBox is already busy with this server.' }; R.autoBusy = true;
+    try {
+      const c = await (ctx.checkHook || checkUpdates)(id); if (!c.ok) return c; if (!c.list.length) { aLog(id, 'plugins', 'All plugins are up to date.'); return { ok: true, updated: [], failed: [], rolledBack: false }; }
+      const wasRunning = !!R.proc; if (wasRunning) { aLog(id, 'plugins', 'Stopping to update ' + c.list.length + ' plugin' + (c.list.length === 1 ? '' : 's') + '\u2026'); await stop(id); }
+      const pd = pdir(s), snap = pd + '.before-update-' + stamp(); try { await fs.promises.cp(pd, snap, { recursive: true }); } catch (e) { if (wasRunning) start(id); return { ok: false, error: friendlyErr(e, pd, 'Could not save the old plugins first') }; }
+      if (worlds(s).length) { const b = await backupNow(id, { auto: true, tag: 'preupdate', keep: autoOf(s).backup.keep }); aLog(id, 'backup', b.ok ? 'Backed up before updating: ' + b.file : 'Skipped the backup before updating (' + b.error + ')'); }
+      const u = await (ctx.updateHook || updateAll)(id); const undo = async why => { try { fs.rmSync(pd + '.failed-update-' + stamp(), { recursive: true, force: true }); fs.renameSync(pd, pd + '.failed-update-' + stamp()); fs.renameSync(snap, pd); } catch (e) { aLog(id, 'plugins', 'Could not put the old plugins back by itself. They are in ' + path.basename(snap) + '.'); return; } aLog(id, 'plugins', why + ' The old plugins are back.'); };
+      if (!u.ok || (u.failed && u.failed.length && !(u.updated || []).length)) { await undo('The update did not work' + (u.error ? ' (' + u.error + ')' : '') + '.'); if (wasRunning) start(id); return { ok: false, error: u.error || 'None of the updates could be installed.', rolledBack: true }; }
+      aLog(id, 'plugins', 'Updated ' + (u.updated || []).length + ' plugin' + ((u.updated || []).length === 1 ? '' : 's') + (u.failed && u.failed.length ? ' (' + u.failed.length + ' failed)' : '') + '. Test starting the server\u2026');
+      R.verifying = true; let up = false; try { await start(id); up = await waitState(id, 'running', ctx.verifyMs || 150000); } finally { R.verifying = false; }
+      if (!up) { try { await stop(id, true); } catch {} await undo('The server would not start after the update.'); await start(id); return { ok: false, rolledBack: true, updated: u.updated, failed: u.failed, error: 'The server would not start after the update, so the old plugins were put back.' }; }
+      if (!wasRunning) { await stop(id); aLog(id, 'plugins', 'The server started fine with the new plugins. It is stopped again, as before.'); } else aLog(id, 'plugins', 'The server is running fine with the new plugins.');
+      try { const dir = path.dirname(pd), base = path.basename(pd); fs.readdirSync(dir).filter(n => n.startsWith(base + '.before-update-')).sort().reverse().slice(2).forEach(n => fs.rmSync(path.join(dir, n), { recursive: true, force: true })); } catch {}
+      return { ok: true, updated: u.updated, failed: u.failed, rolledBack: false };
+    } finally { R.autoBusy = false; }
+  }
+  const sched = {};
   function tick() {
     const d = new Date(now()), mins = d.getHours() * 60 + d.getMinutes(), day = d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
-    read().forEach(s => { const at = hm(s.restartAt); const R = rt(s.id); if (at < 0 || R.state !== 'running') return; R.sched = R.sched || {}; const left = (at - mins + 1440) % 1440;
-      const once = (k, f) => { if (R.sched[k] !== day) { R.sched[k] = day; f(); } };
-      if (left === 5) once('w5', () => { command(s.id, 'say Restarting in 5 minutes'); pushLog(s.id, ['[SKServers] Scheduled restart in 5 minutes.']); }); else if (left === 1) once('w1', () => command(s.id, 'say Restarting in 1 minute'));
-      else if (left === 0) once('go', () => { pushLog(s.id, ['[SKServers] Scheduled restart now.']); stop(s.id).then(() => start(s.id)); }); });
+    read().forEach(s => {
+      if (movingBase) return; const id = s.id, R = rt(id), A = autoOf(s); R.sched = R.sched || {};
+      if (R.state === 'running' && R.proc && /^(paper|purpur)$/.test(s.type) && Date.now() - (R.tpsAsk || 0) >= (ctx.tpsEveryMs || 60000)) { R.tpsAsk = Date.now(); try { R.proc.stdin.write('tps\n'); } catch {} }   // ask quietly: the answer is read, and hidden from the console
+      // restarts, with warnings in the game
+      if (R.state === 'running' && !R.autoBusy) restartTimes(s).forEach(t => {
+        const at = hm(t), left = (at - mins + 1440) % 1440; const once = (k, f) => { const key = t + k; if (R.sched[key] !== day) { R.sched[key] = day; f(); } };
+        if (A.restart.warn && [10, 5, 1].includes(left)) once('w' + left, () => { command(id, 'say Restarting in ' + left + ' minute' + (left === 1 ? '' : 's')); pushLog(id, ['[SKServers] Scheduled restart in ' + left + ' minute' + (left === 1 ? '' : 's') + '.']); if (left === 1) setTimeout(() => { if (rt(id).state === 'running') command(id, 'say Restarting in 10 seconds'); }, ctx.warnSecMs == null ? 50000 : ctx.warnSecMs); });
+        else if (left === 0) once('go', () => { R.autoBusy = true; aLog(id, 'restart', 'Scheduled restart now.'); restartCycle(id, A.restart.backupFirst).catch(() => {}).then(() => { R.autoBusy = false; }); });
+      });
+      // backups
+      if (A.backup.on && !R.autoBusy && !R.backing && (R.state === 'running' || R.state === 'stopped') && now() - A.backup.last >= A.backup.everyH * 3600000) {
+        const st = worldStamp(s); if (!worlds(s).length) return;
+        if (st && st === A.backup.stamp) { update(id, x => { x.auto = Object.assign({}, x.auto, { backup: Object.assign({}, autoOf(x).backup, { last: now() }) }); }); return; }   // nothing changed since the last backup
+        R.autoBusy = true; backupNow(id, { auto: true, keep: A.backup.keep }).then(b => { update(id, x => { x.auto = Object.assign({}, x.auto, { backup: Object.assign({}, autoOf(x).backup, { last: now(), stamp: b.ok ? st : autoOf(x).backup.stamp }) }); }); aLog(id, 'backup', b.ok ? 'Automatic backup saved' + (b.live ? ' (while running)' : '') + ': ' + b.file : 'Automatic backup failed: ' + b.error); }).catch(() => {}).then(() => { R.autoBusy = false; });
+      }
+      // plugin updates: check on a schedule; update safely only when asked to and nobody is online
+      const per = A.plugins.every === 'daily' ? 22 * 3600000 : 6.9 * 86400000;
+      if (A.plugins.on && !R.autoBusy && !R.backing && (R.state === 'running' || R.state === 'stopped') && now() - A.plugins.last >= per && !needPlugins(s)) {
+        if (A.plugins.safe && R.state === 'running' && R.players.size) return;   // wait until the server is empty
+        R.autoBusy = true; update(id, x => { x.auto = Object.assign({}, x.auto, { plugins: Object.assign({}, autoOf(x).plugins, { last: now() }) }); });
+        (async () => { const c = await (ctx.checkHook || checkUpdates)(id); if (!c.ok) return; if (!c.list.length) return aLog(id, 'plugins', 'Plugin check: everything is up to date.');
+          if (A.plugins.safe) { R.autoBusy = false; await safeUpdate(id); } else aLog(id, 'plugins', c.list.length + ' plugin update' + (c.list.length === 1 ? ' is' : 's are') + ' available: ' + c.list.map(u => u.title).slice(0, 5).join(', ') + '. Open Automation to update them safely.'); })().catch(() => {}).then(() => { R.autoBusy = false; });
+      }
+    });
+  }
+  function autoInfo(id) {
+    const s = find(id); if (!s) return { ok: false, error: 'That server is gone.' }; const A = autoOf(s), t = now(), d = new Date(t), mins = d.getHours() * 60 + d.getMinutes();
+    const nextR = restartTimes(s).map(x => (hm(x) - mins + 1440) % 1440).sort((a, b) => a - b)[0];
+    return { ok: true, auto: A, legacyRestart: s.restartAt || '', log: (s.autoLog || []).slice().reverse(), nextBackup: A.backup.on ? Math.max(0, A.backup.last + A.backup.everyH * 3600000 - t) : null, nextRestartMin: nextR == null ? null : nextR, lastBackup: listBackups(id).list[0] || null, hasWorld: worlds(s).length > 0, plugins: !needPlugins(s), running: !!rt(id).proc };
+  }
+  function autoSet(a) {
+    const s = find(a.id); if (!s) return { ok: false, error: 'That server is gone.' }; const sec = String(a.section || ''), p = a.patch || {}; if (!['backup', 'restart', 'plugins'].includes(sec)) return { ok: false, error: 'Unknown setting.' };
+    update(a.id, x => { const cur = autoOf(x)[sec]; const n = Object.assign({}, cur);
+      if (sec === 'backup') { if (typeof p.on === 'boolean') n.on = p.on; if (p.everyH != null && EVERY.includes(+p.everyH)) n.everyH = +p.everyH; if (p.keep != null) n.keep = Math.max(1, Math.min(30, Math.round(+p.keep) || 8)); if (p.on === true && !cur.on) n.last = 0; }
+      if (sec === 'restart') { if (typeof p.on === 'boolean') n.on = p.on; if (typeof p.warn === 'boolean') n.warn = p.warn; if (typeof p.backupFirst === 'boolean') n.backupFirst = p.backupFirst; if (Array.isArray(p.times)) n.times = Array.from(new Set(p.times.map(String).filter(t => hm(t) >= 0).map(t => { const m = /^(\d+):(\d+)$/.exec(t); return String(+m[1]).padStart(2, '0') + ':' + m[2]; }))).sort().slice(0, 6); }
+      if (sec === 'plugins') { if (typeof p.on === 'boolean') n.on = p.on; if (['daily', 'weekly'].includes(p.every)) n.every = p.every; if (typeof p.safe === 'boolean') n.safe = p.safe; if (p.on === true && !cur.on) n.last = 0; }
+      x.auto = Object.assign({}, x.auto, { [sec]: n });
+      if (sec === 'restart' && p.clearLegacy) delete x.restartAt; });
+    return autoInfo(a.id);
   }
   const tickTimer = setInterval(tick, ctx.tickMs || 15000); if (tickTimer.unref) tickTimer.unref();
 
 
+
+
+
+  // ---------- templates: share a server setup as one small file ----------
+  const TPL_SKIP = /^(rcon\.password|rcon\.port|server-ip|query\.port|server-port|management-server-secret|enable-rcon)$/;
+  function tplExport(id) {
+    const s = find(id); if (!s) return { ok: false, error: 'That server is gone.' }; let props = {}; try { props = propsToObj(parseProps(fs.readFileSync(propsFile(s), 'utf8'))); } catch {}
+    Object.keys(props).forEach(k => { if (TPL_SKIP.test(k)) delete props[k]; });
+    const meta = typeOf(s).dir ? readMeta(s) : {}; const plugins = Object.keys(meta).filter(k => k !== '_p' && meta[k] && (meta[k].src === 'modrinth' || meta[k].src === 'spigot') && meta[k].pid).map(k => ({ src: meta[k].src, pid: String(meta[k].pid), title: String(meta[k].title || k).slice(0, 80) }));
+    const doc = { skbox: 'server-template', v: 1, name: s.name, type: s.type, version: s.version, ram: s.ram, props, plugins, made: new Date(now()).toISOString().slice(0, 10) };
+    const dest = (ctx.roots && ctx.roots.desktop) || root; let file = path.join(dest, 'SKBox-template-' + slug(s.name) + '.json'); try { fs.mkdirSync(dest, { recursive: true }); for (let i = 2; fs.existsSync(file) && i < 50; i++) file = path.join(dest, 'SKBox-template-' + slug(s.name) + '-' + i + '.json'); fs.writeFileSync(file, JSON.stringify(doc, null, 1)); } catch (e) { return { ok: false, error: friendlyErr(e, dest, 'Could not save the template') }; }
+    return { ok: true, file, plugins: plugins.length, props: Object.keys(props).length, skipped: Object.keys(meta).filter(k => k !== '_p').length - plugins.length };
+  }
+  function tplRead(p) {
+    let st; try { st = fs.statSync(String(p || '')); } catch { return { ok: false, error: 'That file was not found.' }; } if (st.size > 300000) return { ok: false, error: 'That file is too big to be a server template.' };
+    let d; try { d = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return { ok: false, error: 'That is not a SKBox server template (it could not be read).' }; }
+    if (!d || d.skbox !== 'server-template') return { ok: false, error: 'That is not a SKBox server template.' }; if (!TYPES[d.type]) return { ok: false, error: 'This template uses software SKBox does not know (' + String(d.type).slice(0, 20) + ').' };
+    if (!RELEASE.test(String(d.version || '')) || !atLeast117(String(d.version))) return { ok: false, error: 'This template needs Minecraft ' + String(d.version).slice(0, 12) + ', which SKBox cannot run (1.17 and newer only).' };
+    const props = {}; Object.keys(d.props || {}).slice(0, 200).forEach(k => { if (/^[a-z0-9.-]{1,60}$/.test(k) && !TPL_SKIP.test(k)) props[k] = String(d.props[k]).slice(0, 300); });
+    const plugins = (Array.isArray(d.plugins) ? d.plugins : []).slice(0, 80).filter(x => x && (x.src === 'modrinth' || x.src === 'spigot') && /^[\w.-]{1,80}$/.test(String(x.pid))).map(x => ({ src: x.src, pid: String(x.pid), title: String(x.title || x.pid).slice(0, 80) }));
+    return { ok: true, tpl: { name: String(d.name || 'Server').slice(0, 40), type: d.type, version: String(d.version), ram: Math.max(1024, Math.min(65536, Math.round(+d.ram || 2048))), props, plugins, made: String(d.made || '').slice(0, 10) } };
+  }
+  async function tplCreate(a) {
+    const r = tplRead(a.path); if (!r.ok) return r; const t = r.tpl, name = String(a.name || t.name).trim().slice(0, 40) || t.name, used = new Set(read().map(x => x.port)); let port = Math.round(+a.port || 25565); while (used.has(port) && port < 65535) port++;
+    progress('tpl', 'make', 3, 'Making ' + name + '\u2026'); const c = await (ctx.createHook || createServer)({ name, type: t.type, version: t.version, ram: Math.min(t.ram, Math.max(1024, Math.floor(os.totalmem() * 0.6 / 1048576))), port, eula: !!a.eula });
+    if (!c.ok) return c; const id = c.id; const notes = [];
+    if (Object.keys(t.props).length) { const w = Object.assign({}, t.props); const pr = putProps(id, w); if (!pr.ok) notes.push('Some settings were not applied: ' + pr.error); }
+    let done = 0; for (const pl of t.plugins) { progress('tpl', 'plugin', 10 + Math.round(done / Math.max(1, t.plugins.length) * 85), 'Installing ' + pl.title + '\u2026'); const x = await (ctx.installHook || installPlugin)({ id, source: pl.src, pid: pl.pid, any: true }); if (!x.ok) notes.push(pl.title + ': ' + x.error); done++; }
+    progress('tpl', 'done', 100, 'Done'); emit(id); return { ok: true, id, server: view(find(id)), notes, plugins: t.plugins.length - notes.filter(n => /:/.test(n)).length };
+  }
+
+  // ---------- Server Doctor: read the logs, say what is wrong in plain words, offer a one-tap fix ----------
+  const DOC_RULES = [
+    { id: 'port', re: /(Address already in use|FAILED TO BIND TO PORT|Failed to bind to port|Perhaps a server is already running)/i, title: 'The port is already in use', why: 'Another program (or another copy of this server) is already using this server\u2019s port, so it cannot start.', fix: { kind: 'port', label: 'Pick a free port for me' } },
+    { id: 'eula', re: /(You need to agree to the EULA|agree to the EULA in order to run)/i, title: 'The Minecraft EULA is not accepted', why: 'Minecraft servers will not start until the EULA is accepted.', fix: { kind: 'eula', label: 'Accept the EULA' } },
+    { id: 'oom', re: /(java\.lang\.OutOfMemoryError|OutOfMemoryError|Could not reserve enough space for object heap|GC overhead limit exceeded)/i, title: 'The server ran out of memory', why: 'It needs more memory than it was given (or than the PC has free).', fix: { kind: 'ram', label: 'Give it 1 GB more' } },
+    { id: 'java', re: /(UnsupportedClassVersionError|compiled by a more recent version of the Java Runtime|class file version 6\d\.0)/i, title: 'Java is too old for this server', why: 'This Minecraft version needs a newer Java. SKBox normally downloads the right one by itself.', fix: null, tip: 'If you set your own Java in Server options, switch back to automatic.' },
+    { id: 'jar', re: /(Unable to access jarfile|Invalid or corrupt jarfile|Could not find or load main class)/i, title: 'The server file is missing or damaged', why: 'The server software file could not be opened.', fix: { kind: 'reinstall', label: 'Download the server file again' } },
+    { id: 'world', re: /(Failed to load level|Exception reading .{0,40}\.mca|Chunk file .{0,60}is corrupt|Failed to read level\.dat|level\.dat.{0,40}(corrupt|invalid))/i, title: 'The world may be damaged', why: 'Minecraft could not read part of the world.', fix: { kind: 'backups', label: 'Open Backups' } },
+    { id: 'lag', re: /Can't keep up! Is the server overloaded/i, title: 'The server is struggling to keep up', why: 'It is overloaded. A smaller view distance is the quickest cure.', fix: { kind: 'viewdist', label: 'Lower the view distance' } },
+    { id: 'auth', re: /(Failed to verify username|Authentication servers are down|Invalid session)/i, title: 'Players cannot be verified', why: 'Mojang\u2019s login servers did not answer, or a player\u2019s login expired. Players should restart their game; this usually fixes itself.', fix: null }
+  ];
+  function docText(id) {
+    const s = find(id), R = rt(id); let t = (R.log || []).slice(-400).join('\n');
+    try { const lf = path.join(dirOf(s), 'logs', 'latest.log'), st = fs.statSync(lf), fd = fs.openSync(lf, 'r'); const len = Math.min(st.size, 200000), buf = Buffer.alloc(len); fs.readSync(fd, buf, 0, len, st.size - len); fs.closeSync(fd); t += '\n' + buf.toString('utf8'); } catch {}
+    try { const cd = path.join(dirOf(s), 'crash-reports'), f = fs.readdirSync(cd).filter(n => /\.txt$/i.test(n)).sort().pop(); if (f) t += '\n' + fs.readFileSync(path.join(cd, f), 'utf8').slice(0, 8000); } catch {}
+    return t;
+  }
+  function doctor(id) {
+    const s = find(id); if (!s) return { ok: false, error: 'That server is gone.' }; const text = docText(id), out = [];
+    DOC_RULES.forEach(r => { const m = text.match(new RegExp(r.re.source, r.re.flags.includes('g') ? r.re.flags : r.re.flags + 'g')); if (m && m.length) { const f = { id: r.id, title: r.title, why: r.why, tip: r.tip || '', fix: r.fix, count: m.length }; if (r.id === 'lag') f.why += ' It happened ' + m.length + ' time' + (m.length === 1 ? '' : 's') + ' recently.'; out.push(f); } });
+    // plugins that failed or are missing a dependency
+    let jars = []; try { const pd = pdir(s); jars = fs.readdirSync(pd).filter(n => /\.jar$/i.test(n)); } catch {}
+    const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); const seen = new Set();
+    const bad = [], re1 = /(?:Error occurred while enabling|Could not load|Error loading|Failed to load plugin)\s+'?(?:plugins[\\/])?([\w .+-]+?)(?:\.jar)?(?:\s+v?[\d.]+[\w.-]*)?'?(?:\s|\(|:|$)/gi; let m;
+    while ((m = re1.exec(text))) { const n = norm(m[1]); if (n.length < 3 || seen.has(n)) continue; seen.add(n); const jar = jars.find(j => norm(j).startsWith(n) || n.startsWith(norm(j.replace(/\.jar$/i, '')).slice(0, Math.max(4, n.length)))); bad.push({ name: m[1].trim(), jar: jar || '' }); }
+    bad.slice(0, 4).forEach(b => out.push({ id: 'plugin', title: (b.name || 'A plugin') + ' failed to load', why: 'That plugin hit an error while the server was starting. Turning it off lets the server start, and you can update or replace it afterwards.', fix: b.jar ? { kind: 'disable', label: 'Turn off ' + b.jar, arg: b.jar } : null, tip: b.jar ? '' : 'It is not one of the jars in the plugins folder: check Plugins.' }));
+    const dep = /(?:Unknown\/missing dependency plugins:\s*\[([^\]]+)\]|Unknown dependency\s+([\w.-]+)|requires? (?:the )?plugin\s+'?([\w.-]+))/i.exec(text); if (dep) out.push({ id: 'dep', title: 'A plugin is missing something it needs', why: 'Missing: ' + (dep[1] || dep[2] || dep[3]).trim() + '. Install it from the Plugins tab.', fix: { kind: 'plugins', label: 'Open Plugins' } });
+    const total = os.totalmem(); if (s.ram * 1048576 > total * 0.8) out.push({ id: 'ramhigh', title: 'This server is set to use most of the PC\u2019s memory', why: 'It is set to ' + gbText(s.ram * 1048576) + ' and the PC has ' + gbText(total) + '. Windows and your games need memory too.', fix: { kind: 'ramdown', label: 'Set it to ' + gbText(Math.floor(total * 0.5 / 1048576 / 512) * 512 * 1048576) } });
+    const st = stateOf(id); return { ok: true, state: st, findings: out, healthy: !out.length, checked: text.length > 0 };
+  }
+  async function doctorFix(a) {
+    const id = String(a.id || ''), s = find(id); if (!s) return { ok: false, error: 'That server is gone.' }; const kind = String(a.kind || '');
+    if (['starting', 'running', 'stopping'].includes(stateOf(id)) && ['reinstall', 'disable', 'eula', 'port', 'ram', 'ramdown'].includes(kind)) return { ok: false, error: 'Stop the server first, then use the fix.' };
+    switch (kind) {
+      case 'eula': try { fs.writeFileSync(path.join(dirOf(s), 'eula.txt'), '#By changing the setting below to TRUE you are indicating your agreement to the Minecraft EULA (https://aka.ms/MinecraftEULA).\neula=true\n'); return { ok: true, done: 'The EULA is accepted.' }; } catch { return { ok: false, error: 'Could not write eula.txt.' }; }
+      case 'port': { const taken = new Set(read().map(x => x.port)); const net = require('net'); const free = p => new Promise(res => { const t = net.createServer(); t.once('error', () => res(false)); t.once('listening', () => t.close(() => res(true))); t.listen(p, '0.0.0.0'); }); for (let p = s.port + 1; p < s.port + 60 && p <= 65535; p++) { if (taken.has(p)) continue; if (await free(p)) { const r = putProps(id, { 'server-port': String(p) }); if (r.ok) { update(id, x => { x.port = p; }); return { ok: true, done: 'The port is now ' + p + '.' }; } return r; } } return { ok: false, error: 'Could not find a free port nearby.' }; }
+      case 'ram': { const cap = Math.floor(os.totalmem() * 0.75 / 1048576 / 512) * 512, want = Math.min(cap, s.ram + 1024); if (want <= s.ram) return { ok: false, error: 'The PC does not have more memory to give safely (' + gbText(os.totalmem()) + ' total).' }; update(id, x => { x.ram = want; }); return { ok: true, done: 'Memory is now ' + gbText(want * 1048576) + '.' }; }
+      case 'ramdown': { const want = Math.max(1024, Math.floor(os.totalmem() * 0.5 / 1048576 / 512) * 512); update(id, x => { x.ram = want; }); return { ok: true, done: 'Memory is now ' + gbText(want * 1048576) + '.' }; }
+      case 'viewdist': { const r = putProps(id, { 'view-distance': '8', 'simulation-distance': '6' }); return r.ok ? { ok: true, done: 'View distance is 8 and simulation distance 6' + (r.pending ? ' (applies at the next start).' : '.') } : r; }
+      case 'disable': { const f = path.basename(String(a.arg || '')); if (!/\.jar$/i.test(f)) return { ok: false, error: 'That is not a plugin file.' }; const from = path.join(pdir(s), f); if (!fs.existsSync(from)) return { ok: false, error: 'That plugin is already gone.' }; try { fs.renameSync(from, from + '.disabled'); return { ok: true, done: f + ' is turned off.' }; } catch { return { ok: false, error: 'Could not turn it off.' }; } }
+      case 'reinstall': return await updateSoftware(id, s.version);
+      default: return { ok: false, error: 'Nothing to do.' };
+    }
+  }
 
   // ---------- storage location ----------
   const gbText = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
@@ -717,6 +878,16 @@ function create(ctx) {
         case 'sksPlugins': return installed(String(a.id || a));
         case 'sksPluginSearch': return await searchPlugins(a);
         case 'sksPluginFeatured': return await featured(String(a.id || a));
+        case 'sksTemplateExport': return tplExport(String(a.id || ''));
+        case 'sksTemplateRead': return tplRead(a.path);
+        case 'sksTemplateCreate': return await tplCreate(a);
+        case 'sksDoctor': return doctor(String(a.id || a));
+        case 'sksDoctorFix': return await doctorFix(a);
+        case 'sksAuto': return autoInfo(String(a.id || a));
+        case 'sksAutoSet': return autoSet(a);
+        case 'sksBackupNow': return await backupNow(String(a.id || ''), { keep: a.keep });
+        case 'sksSafeUpdate': return await safeUpdate(String(a.id || ''));
+        case 'sksEvents': return { ok: true, seq: evSeq, list: events.filter(e => e.seq > (+a.since || 0)).slice(-100) };
         case 'sksBaseInfo': return await baseInfo();
         case 'sksBaseMove': return await baseMove(a);
         case 'sksStats': return statsOf(String((a && a.id) || a));

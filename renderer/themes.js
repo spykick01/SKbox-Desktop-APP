@@ -18,6 +18,12 @@
       tokens: { '--bg': '#08080a', '--panel': 'rgba(26,26,30,.96)', '--panel2': 'rgba(40,36,24,.98)', '--line': 'rgba(212,175,55,.3)', '--text': '#f4ecd6', '--dim': '#b9ab84', '--a': '#d4af37', '--a2': '#f1d77a', '--dfont': LOR } },
     { id: 'sakura', name: 'Sakura Garden', desc: 'Soft pink light with petals drifting past. Gentle, airy and rounded.', pv: { bg: '#ffd9e5', panel: '#ffffff', a: '#e8457c', b: '#ff8fb0', text: '#5a1a33', font: LOR, r: '20px' },
       tokens: { '--bg': '#ffeaf1', '--panel': 'rgba(255,255,255,.78)', '--panel2': 'rgba(255,255,255,.95)', '--line': 'rgba(190,70,110,.22)', '--text': '#5a1a33', '--dim': '#9a6177', '--a': '#e8457c', '--a2': '#ff8fb0', '--dfont': LOR }, light: true },
+    { id: 'redstone', name: 'Redstone', desc: 'Dark stone with glowing red. Chunky bevelled blocks and drifting embers.', pv: { bg: '#1d1111', panel: '#352121', a: '#ff3b30', b: '#ff7a59', text: '#ffe8e4', font: ARC, r: '3px' },
+      tokens: { '--bg': '#140b0b', '--panel': '#352121', '--panel2': '#4a2626', '--line': 'rgba(255,120,100,.3)', '--text': '#ffe8e4', '--dim': '#d29a92', '--a': '#ff3b30', '--a2': '#ff7a59', '--dfont': ARC } },
+    { id: 'tokyo', name: 'Tokyo Neon', desc: 'Neon pink and cyan on deep violet, with glowing outlines and a lit horizon.', pv: { bg: '#0d0820', panel: '#16082a', a: '#ff3fb8', b: '#33d6ff', text: '#fdeaff', font: ORB, r: '12px' },
+      tokens: { '--bg': '#0a0614', '--panel': 'rgba(16,8,34,.86)', '--panel2': 'rgba(34,14,62,.94)', '--line': 'rgba(255,60,190,.4)', '--text': '#fdeaff', '--dim': '#b79ad6', '--a': '#ff3fb8', '--a2': '#33d6ff', '--dfont': ORB } },
+    { id: 'deepsea', name: 'Deep Sea', desc: 'Dark teal water with frosted glass panels and bubbles drifting up.', pv: { bg: '#06293a', panel: '#0a3248', a: '#38d4ff', b: '#4a8cff', text: '#e2fbff', font: LOR, r: '18px' },
+      tokens: { '--bg': '#03121c', '--panel': 'rgba(8,40,58,.7)', '--panel2': 'rgba(12,62,88,.85)', '--line': 'rgba(120,230,255,.28)', '--text': '#e2fbff', '--dim': '#8cc4d4', '--a': '#38d4ff', '--a2': '#4a8cff', '--dfont': LOR } },
     { id: 'crt', legacy: true, name: 'Retro Terminal', desc: 'A green phosphor screen from the 80s. Monospace type, scanlines and a soft glow.', pv: { bg: '#020a04', panel: '#06200d', a: '#3dff7a', b: '#ffd34d', text: '#9dffb0', font: VT, r: '2px' },
       tokens: { '--bg': '#020a04', '--panel': 'rgba(3,22,10,.9)', '--panel2': 'rgba(5,34,16,.96)', '--line': 'rgba(61,255,122,.35)', '--text': '#a6ffb8', '--dim': '#4fbf6a', '--a': '#3dff7a', '--a2': '#ffd34d', '--font': VT, '--dfont': VT }, scale: 1.22 },
     { id: 'gameboy', legacy: true, name: 'Game Boy', desc: 'Four shades of green on a tiny LCD. Pixel type and no gradients.', pv: { bg: '#9bbc0f', panel: '#8bac0f', a: '#0f380f', b: '#306230', text: '#0f380f', font: PIX, r: '0' },
@@ -38,6 +44,7 @@
     const html = document.documentElement, id = K.skinId(settings), sk = find(id);
     (K._skinVars || []).forEach(k => html.style.removeProperty(k)); K._skinVars = [];
     Array.from(html.classList).filter(c => /^skin-/.test(c)).forEach(c => html.classList.remove(c)); html.classList.toggle('skin-light', !!sk.light); html.classList.toggle('no-fx', !!(settings && settings.skinFx === false));
+    html.dataset.radius = (settings && ['sharp', 'soft', 'round'].includes(settings.radius)) ? settings.radius : ''; html.dataset.fonts = (settings && ['serif', 'mono', 'display'].includes(settings.fontStyle)) ? settings.fontStyle : '';
     K.skinScale = sk.scale || 1;
     if (id !== 'glass') { html.classList.add('skin-' + id); Object.keys(sk.tokens).forEach(k => { html.style.setProperty(k, sk.tokens[k]); K._skinVars.push(k); }); }
     return id;

@@ -116,6 +116,21 @@
   K.settingsPages.skins = pane => {
     const { toggle, saveSettings, applyTheme } = U; const h = t => pane.appendChild(el('h2', '', t)), sub = t => pane.appendChild(el('div', 'sub', t)); const cur = K.skinId(S.settings);
     h('Themes'); sub('A theme changes the whole look: colors, type, shapes and the background. SK Glass is the original and uses your own color theme and accent. Every other theme brings its own colors.');
+
+    // ----- My looks: save the theme, colors, background and shapes you have right now, and switch between them -----
+    const myBlock = () => {
+      const looks = S.settings.myLooks = Array.isArray(S.settings.myLooks) ? S.settings.myLooks : [], cy = U.cyc, rw = U.row;
+      pane.appendChild(el('h3', 'skmore', 'My looks')); pane.appendChild(el('div', 'sub', 'Pick a theme, a color theme, an accent and a background, tune the corners and text below, then save it as your own look and switch back to it any time.'));
+      const redo = () => K.go('settings', { cat: 'skins' });
+      pane.appendChild(cy('Corners', 'Sharp, soft or very round', [['', 'Theme default'], ['sharp', 'Sharp'], ['soft', 'Soft'], ['round', 'Round']], () => S.settings.radius || '', v => { S.settings.radius = v; U.saveSettings(); U.applyTheme(); }));
+      pane.appendChild(cy('Text style', 'The font used for titles and text', [['', 'Theme default'], ['serif', 'Serif'], ['mono', 'Monospace'], ['display', 'Bold display']], () => S.settings.fontStyle || '', v => { S.settings.fontStyle = v; U.saveSettings(); U.applyTheme(); }));
+      const snap = () => ({ skin: K.skinId(S.settings), theme: S.settings.theme || 'midnight', accent: S.settings.accent || '', bg: S.settings.bg || 'dynamic', radius: S.settings.radius || '', fontStyle: S.settings.fontStyle || '' });
+      const apply = l => { S.settings.skin = l.skin; S.settings.theme = l.theme; if (l.accent) S.settings.accent = l.accent; S.settings.radius = l.radius || ''; S.settings.fontStyle = l.fontStyle || ''; U.saveSettings(); U.applyTheme(); if (l.bg) U.setBgChoice(l.bg); toast('Switched to ' + l.name); redo(); };
+      const skinName = id => (K.skins.find(x => x.id === id) || { name: id }).name, bgName = id => id === 'dynamic' ? 'Dynamic' : id;
+      pane.appendChild(rw('Save the current look\u2026', looks.length >= 8 ? 'You can keep up to 8 looks. Delete one first.' : 'Gives it a name so you can come back to it', '+', () => { if (looks.length >= 8) return toast('You can keep up to 8 looks'); osk({ title: 'Name this look', value: 'My look ' + (looks.length + 1), submitLabel: 'Save', onDone: v => { const name = String(v || '').trim().slice(0, 28); if (!name) return; looks.push(Object.assign({ id: 'l' + Date.now().toString(36), name }, snap())); U.saveSettings(); toast('Saved ' + name); redo(); }, onCancel: () => {} }); }));
+      looks.forEach(l => { const r = rw(l.name, skinName(l.skin) + (l.skin === 'glass' ? ' \u00B7 ' + ((K.themeMeta[l.theme] || [l.theme])[0]) : '') + (l.radius ? ' \u00B7 ' + l.radius + ' corners' : '') + (l.fontStyle ? ' \u00B7 ' + l.fontStyle + ' text' : ''), 'Apply', () => apply(l));
+        r._onopts = () => menu(l.name, [{ label: 'Apply', fn: () => apply(l) }, { label: 'Rename\u2026', fn: () => osk({ title: 'New name', value: l.name, submitLabel: 'Rename', onDone: v => { v = String(v || '').trim().slice(0, 28); if (v) { l.name = v; U.saveSettings(); redo(); } }, onCancel: () => {} }) }, { label: 'Update it to what I have now', fn: () => { Object.assign(l, snap()); U.saveSettings(); toast('Updated ' + l.name); redo(); } }, { label: 'Delete', fn: () => confirm('Delete ' + l.name + '?', 'This only removes the saved look.', 'Delete', () => { S.settings.myLooks = looks.filter(x => x.id !== l.id); U.saveSettings(); redo(); }, true) }, { label: 'Cancel', fn: () => {} }]); pane.appendChild(r); });
+    };
     const colorBlock = () => {
     // color themes: the original Midnight/Ocean/Sakura look and more. Picking one switches to SK Glass with that color theme.
     pane.appendChild(el('h3', 'skmore', 'Color themes')); pane.appendChild(el('div', 'sub', 'These keep the SK Glass shapes and change the colors. Pick one and your accent color follows it (you can still change the accent in Display & brightness).'));
@@ -125,6 +140,8 @@
       c.onclick = () => { S.settings.skin = 'glass'; S.settings.theme = id; S.settings.accent = a; saveSettings(); applyTheme(); toast(meta[id][0]); K.go('settings', { cat: 'skins' }); }; cg.appendChild(c); });
     pane.appendChild(cg);
     };
+    myBlock();
+    pane.appendChild(el('h3', 'skmore', 'Themes'));
     let grid = el('div', 'skincards'), shownMore = false; K.skins.forEach((sk, ix) => { if (sk.legacy && !shownMore) { shownMore = true; pane.appendChild(grid); colorBlock(); pane.appendChild(el('h3', 'skmore', 'Older looks')); pane.appendChild(el('div', 'sub', 'The first looks I made. They are rougher than the ones above. Tell me which to improve or remove.')); grid = el('div', 'skincards'); } const p = sk.pv, c = nav(el('button', 'skcard' + (cur === sk.id ? ' sel' : '')));
       c.innerHTML = '<div class="skpv" style="background:' + p.bg + ';font-family:' + p.font.replace(/"/g, "'") + '"><div class="pvbar" style="background:' + p.panel + ';border-radius:' + p.r + ';color:' + p.text + '">SKBox</div><div class="pvrow"><i style="background:' + p.a + ';border-radius:' + p.r + '"></i><i style="background:' + p.b + ';border-radius:' + p.r + '"></i><i style="background:' + p.panel + ';border-radius:' + p.r + '"></i><i style="background:' + p.panel + ';border-radius:' + p.r + '"></i></div></div><b>' + esc(sk.name) + (cur === sk.id ? ' \u2713' : '') + '</b><small>' + esc(sk.desc) + '</small>';
       c.onclick = () => { S.settings.skin = sk.id; if (sk.id === 'glass' && !S.settings.theme) S.settings.theme = 'midnight'; saveSettings(); applyTheme(); toast(sk.name); K.go('settings', { cat: 'skins' }); }; grid.appendChild(c); }); pane.appendChild(grid);

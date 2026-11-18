@@ -79,6 +79,11 @@
         c._onopts = () => { const run = ['starting', 'running'].includes(s.state), id = s.id; menu(s.name, [{ label: run ? 'Stop' : 'Start', fn: async () => { const r = await X(run ? 'sksStop' : 'sksStart', { id }); if (r && r.ok === false) say(r); } }, ...(s.state === 'running' ? [{ label: 'Open the console', fn: () => K.go('server', { id, cat: 'console' }) }] : []), { label: 'Back up the world', fn: async () => { if (run) return toast('Stop the server first'); toast('Backing up\u2026'); const r = await X('sksBackup', { id }); toast(r.ok ? 'Backup saved' : (r.error || 'That did not work')); } }, { label: 'Open its folder', fn: () => X('sksOpen', { id, what: 'folder' }) }, { label: 'Back', fn: () => {} }]); }; grid.appendChild(c); if (s.id === keep) focusEl = c; });
       const n = nav(el('button', 'scard new', '<b>+</b><small>New server</small>')); n.onclick = () => createFlow(totalMB || 8192); grid.appendChild(n);
       const imp = nav(el('button', 'scard new', '<b>\u2B07</b><small>Import a server</small>')); imp.onclick = () => importFlow(totalMB || 8192); grid.appendChild(imp);
+      const tpl = nav(el('button', 'scard new', '<b>\u{1F4C4}</b><small>From a template file</small>')); tpl.onclick = async () => {
+        const f = await sk.pickFile('json'); if (!f) return; const r = await X('sksTemplateRead', { path: f }); if (!r || !r.ok) return say(r); const t = r.tpl;
+        confirm('Make "' + t.name + '"?', t.type + ' ' + t.version + ' \u00B7 ' + gb(t.ram) + ' \u00B7 ' + t.plugins.length + ' plugin' + (t.plugins.length === 1 ? '' : 's') + ' \u00B7 ' + Object.keys(t.props).length + ' settings.\n\nBy creating it you accept the Minecraft EULA (https://aka.ms/MinecraftEULA).', 'Accept and create', async () => {
+          const x = await withProgress('Making ' + t.name, 'tpl', () => X('sksTemplateCreate', { path: f, eula: true })); if (!x || !x.ok) return say(x);
+          toast('Created ' + x.server.name + (x.notes && x.notes.length ? ' \u00B7 ' + x.notes.length + ' note' + (x.notes.length === 1 ? '' : 's') : '')); K.go('server', { id: x.id }); }); }; grid.appendChild(tpl);
       if (!list.length) root.querySelector('.sub').textContent = 'No servers yet. Press New server: pick the software and version, accept the Minecraft EULA, and SKBox downloads everything, even Java if you do not have it.';
       if (!first) { const lastC = S.settings.lastServer && grid.querySelector('[data-sid="' + S.settings.lastServer + '"]'); first = focusEl || lastC || (list[0] ? grid.firstChild : n); ensureFocus(root, first); } else if (focusEl) focus(focusEl);
     };
@@ -162,7 +167,7 @@
     root.innerHTML = '<div class="page"><h1></h1></div>'; const page = root.querySelector('.page'), h1 = page.querySelector('h1');
     const split = el('div', 'split'), menuE = el('div', 'menu'), pane = el('div', 'pane'); split.append(menuE, pane); page.appendChild(split);
     const head = () => { s = live[id] || s; const st = stOf(s); h1.innerHTML = esc(s.name) + ' <span class="schip s-' + st[1] + '">' + st[0] + (s.state === 'running' ? ' \u00B7 ' + s.players.length + ' online' : '') + '</span>'; }; head();
-    const cats = [['dashboard', '\u{1F4CA}', 'Dashboard'], ['console', '\u2328', 'Console'], ['players', '\u{1F465}', 'Players'], ['files', '\u{1F4C1}', 'Files'], ['plugins', '\u{1F9E9}', s.canPlugins ? (s.pluginDir === 'mods' ? 'Mods' : 'Plugins') : 'Plugins'], ['rules', '\u2699', 'Game settings'], ['backups', '\u{1F4BE}', 'Backups'], ['overview', '\u{1F310}', 'Connect & update'], ['options', '\u{1F6E0}', 'Server options']];
+    const cats = [['dashboard', '\u{1F4CA}', 'Dashboard'], ['console', '\u2328', 'Console'], ['players', '\u{1F465}', 'Players'], ['files', '\u{1F4C1}', 'Files'], ['plugins', '\u{1F9E9}', s.canPlugins ? (s.pluginDir === 'mods' ? 'Mods' : 'Plugins') : 'Plugins'], ['rules', '\u2699', 'Game settings'], ['backups', '\u{1F4BE}', 'Backups'], ['auto', '\u23F1', 'Automation'], ['doctor', '\u{1FA7A}', 'Doctor'], ['overview', '\u{1F310}', 'Connect & update'], ['options', '\u{1F6E0}', 'Server options']];
     let sel = d.cat || 'dashboard', refs = {}, drawT = 0; const items = {}; let firstEl = null;
     const busyNow = () => ['starting', 'running', 'stopping', 'installing'].includes((live[id] || s).state);
     cats.forEach(([cid, ic, name]) => { const m = nav(el('button', 'mi', '<span>' + ic + '</span>' + name)); items[cid] = m; if (cid === sel) { m.classList.add('sel'); firstEl = m; }
@@ -192,7 +197,7 @@
                 bRe.onclick = () => withPlayers('Restart the server?', 'Restart', async () => { toast('Restarting\u2026'); const r = await X('sksRestart', { id }); if (r && !r.ok) say(r); });
         const err = add(el('div', 'salert')); const cards = add(el('div', 'dcards'));
         const mkCard = (k, lab) => { const d2 = el('div', 'dcard'); d2.innerHTML = '<small>' + lab + '</small><b></b><i></i>'; cards.appendChild(d2); refs[k] = d2; return d2; };
-        mkCard('cPl', 'Players'); mkCard('cCpu', 'CPU'); mkCard('cMem', 'Memory'); mkCard('cUp', 'Uptime');
+        mkCard('cPl', 'Players'); mkCard('cCpu', 'CPU'); mkCard('cMem', 'Memory'); mkCard('cTps', 'TPS'); mkCard('cUp', 'Uptime');
         const charts = add(el('div', 'dcharts')); const mkChart = (k, title) => { const d2 = el('div', 'dchart'); d2.innerHTML = '<div class="dct">' + title + '<em></em></div><div class="dcb"></div>'; charts.appendChild(d2); refs[k] = d2; return d2; };
         mkChart('chCpu', 'CPU LOAD'); mkChart('chMem', 'MEMORY USAGE');
         const spark = (vals, max, unit, col) => { const W = 300, H = 90, n = 60, v = vals.slice(-n); const pts = v.map((x, i) => [(i / (n - 1)) * W + (n - v.length) / (n - 1) * W, H - Math.min(1, x / max) * (H - 6) - 3]);
@@ -219,6 +224,7 @@
           set(refs.cPl, on ? c.players.length + (mx ? ' / ' + mx : '') : '\u2014', '', on && mx ? c.players.length / mx * 100 : 0);
           const cpu = on && c.stats ? c.stats.cpu : null, mem = on && c.stats ? c.stats.mem : null;
           set(refs.cCpu, cpu == null ? '\u2014' : cpu.toFixed(cpu < 10 ? 1 : 0) + '%', '', cpu || 0); set(refs.cMem, mem == null ? '\u2014' : fmtG(mem) + ' / ' + fmtG(c.ram * 1048576), '', mem ? mem / (c.ram * 1048576) * 100 : 0); set(refs.cUp, on ? fmtUp(c.startedAt) || 'just now' : '\u2014', '', 0);
+          { const tp = on ? c.tps : null; set(refs.cTps, tp == null ? '\u2014' : tp.toFixed(1), '', tp == null ? 0 : tp / 20 * 100); refs.cTps.style.display = (c.type === 'paper' || c.type === 'purpur') ? '' : 'none'; refs.cTps.classList.toggle('lagging', tp != null && tp < 17); }
           const h = on ? (statHist[id] || []) : []; refs.chCpu.querySelector('.dcb').innerHTML = spark(h.map(x => x.cpu), Math.max(10, Math.ceil(Math.max(0, ...h.map(x => x.cpu)) / 10) * 10 || 10), v => Math.round(v) + '%', '#2dd4bf'); refs.chCpu.querySelector('em').textContent = cpu == null ? '' : '  ' + cpu.toFixed(1) + '%';
           const mxm = c.ram * 1048576; refs.chMem.querySelector('.dcb').innerHTML = spark(h.map(x => x.mem), mxm, fmtG, '#818cf8'); refs.chMem.querySelector('em').textContent = mem == null ? '' : '  ' + fmtG(mem);
           plBox.innerHTML = '<h3>Online now' + (on ? ' \u00B7 ' + c.players.length : '') + '</h3>'; if (!on || !c.players.length) plBox.appendChild(el('div', 'sub', on ? 'Nobody online yet.' : 'The server is not running.'));
@@ -335,9 +341,9 @@
             row('World seed', 'Only used when a new world is made. Delete the world folder to use a new seed.', esc(p['level-seed'] || 'random'), () => { if (can()) osk({ title: 'World seed', value: p['level-seed'], submitLabel: 'Save', onDone: v => { sv('level-seed', v || ''); K.go('server', { id, cat: 'rules' }); } }); }));
           paneRestore(pane, keepIdx); });
       } else if (cid === 'backups') {
-        h('Backups'); sub('A backup is a zip of the world (with the Nether and End). Stop the server first so the world is saved cleanly. SKBox keeps the newest five.'); const box = add(el('div'));
+        h('Backups'); sub('A backup is a zip of the world (with the Nether and End). You can back up while the server runs. Set up automatic backups in the Automation tab.'); const box = add(el('div'));
         const load = async () => { const r = await X('sksBackups', { id }); if (!box.isConnected) return; box.innerHTML = '';
-          box.appendChild(row('Back up now', busyNow() ? 'Stop the server first' : 'Takes a few seconds', '\u{1F4BE}', async () => { if (busyNow()) return toast('Stop the server first'); toast('Backing up\u2026'); const x = await X('sksBackup', { id }); if (!x.ok) say(x); else { toast('Backup saved'); load(); } }));
+          box.appendChild(row('Back up now', 'Works while the server is running too. Takes a few seconds.', '\u{1F4BE}', async () => { toast('Backing up\u2026'); const x = await X('sksBackupNow', { id }); if (!x.ok) say(x); else { toast(x.live ? 'Backup saved (the server kept running)' : 'Backup saved'); load(); } }));
           (r.list || []).forEach(b2 => box.appendChild(row(new Date(b2.t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), fmtSize(b2.size), 'Options', () => menu('Backup', [
             { label: 'Restore this backup', fn: () => confirm('Restore this backup?', 'The current world is moved aside (not deleted) and this one takes its place.', 'Restore', async () => { const x = await X('sksRestore', { id, file: b2.file }); toast(x.ok ? 'Restored. Start the server.' : (x.error || 'That did not work')); }) },
             { label: 'Delete', fn: () => confirm('Delete this backup?', '', 'Delete', async () => { await X('sksBackupDelete', { id, file: b2.file }); load(); }, true) }, { label: 'Back', fn: () => {} }]))));
@@ -345,10 +351,58 @@
           box.appendChild(row('Export this server', 'One zip of the whole server (world, plugins, settings) saved to your Desktop, to move it to another PC', '\u2B06', async () => { if (busyNow()) return toast('Stop the server first'); toast('Making the zip\u2026 this can take a while'); const x = await X('sksExport', { id }); toast(x.ok ? 'Saved to your Desktop: ' + x.name : (x.error || 'That did not work')); }));
           box.appendChild(row('Open the backups folder', '', '\u{1F4C2}', () => X('sksOpen', { id, what: 'backups' }))); paneRestore(pane, keepIdx); };
         const pickWorld = async kind => { const f = await sk.pickFile(kind); if (!f) return; confirm('Import this world?', 'The current world is moved aside (not deleted) and this one takes its place.', 'Import', async () => { const x = await withProgress('Importing the world', null, () => X('sksWorldImport', { id, path: f })); if (!x.ok) say(x); else { toast('World imported. Start the server.'); load(); } }); }; load();
+      } else if (cid === 'auto') {
+        h('Automation'); sub('Let SKBox look after this server: back up the world, restart on a schedule, and keep plugins up to date safely.'); const box = add(el('div'));
+        const inT = ms => ms <= 60000 ? 'any moment' : ms < 3600000 ? Math.round(ms / 60000) + ' min' : (ms / 3600000).toFixed(1).replace(/\.0$/, '') + ' h';
+        const agoT = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
+        const load = async () => { const r = await X('sksAuto', { id }); if (!box.isConnected || !r || !r.ok) return; const keepI = paneIdx(pane); box.innerHTML = ''; const A = r.auto;
+          const sec = t => box.appendChild(el('h3', 'autoh', t)); const set = async (section, patch) => { const x = await X('sksAutoSet', { id, section, patch }); if (!x || !x.ok) say(x); load(); };
+          sec('Backups');
+          box.appendChild(toggle('Automatic backups', 'Backs up the world on a schedule, even while the server runs. If nothing changed since the last backup, it is skipped.', A.backup.on, v => set('backup', { on: v })));
+          box.appendChild(cyc('How often', 'Time between backups', [1, 2, 3, 4, 6, 8, 12, 24].map(h2 => [String(h2), h2 === 24 ? 'Every day' : 'Every ' + (h2 === 1 ? 'hour' : h2 + ' hours')]), () => String(A.backup.everyH), v => set('backup', { everyH: +v })));
+          box.appendChild(cyc('Keep the newest', 'Older automatic backups are deleted. Your own backups are never deleted this way.', [3, 5, 8, 12, 20, 30].map(n => [String(n), String(n)]), () => String(A.backup.keep), v => set('backup', { keep: +v })));
+          box.appendChild(row('Last backup', r.lastBackup ? agoT(r.lastBackup.t) + ' \u00B7 ' + fmtSize(r.lastBackup.size) : 'None yet', A.backup.on && r.nextBackup != null ? 'next in ' + inT(r.nextBackup) : '', null));
+          box.appendChild(row('Back up now', r.hasWorld ? 'Takes a few seconds' : 'Start the server once first, so there is a world', '\u{1F4BE}', async () => { toast('Backing up\u2026'); const x = await X('sksBackupNow', { id }); if (!x.ok) say(x); else toast('Backup saved'); load(); }));
+          sec('Restarts');
+          box.appendChild(toggle('Scheduled restarts', 'Restarts the server at the times below. Keeps it fast and tidy.', A.restart.on, v => set('restart', { on: v })));
+          const times = A.restart.times.slice(); if (r.legacyRestart && !times.includes(r.legacyRestart)) times.push(r.legacyRestart);
+          times.forEach(t => box.appendChild(row('Restart at ' + t, A.restart.on || r.legacyRestart === t ? (r.nextRestartMin != null ? '' : '') : 'Off until you turn on scheduled restarts', 'Remove', () => confirm('Remove ' + t + '?', '', 'Remove', async () => { await X('sksAutoSet', { id, section: 'restart', patch: { times: A.restart.times.filter(x => x !== t) } }); if (r.legacyRestart === t) await X('sksAutoSet', { id, section: 'restart', patch: { clearLegacy: true } }); load(); }, true))));
+          if (times.length < 6) box.appendChild(row('+ Add a restart time', 'Like 04:00. Uses 24-hour time.', '\u23F0', () => osk({ title: 'Restart time, like 04:00', value: '', submitLabel: 'Add', onDone: v => { const m = /^(\d{1,2})[:.](\d{2})$/.exec((v || '').trim()); if (!m || +m[1] > 23 || +m[2] > 59) return toast('Type a time like 04:00'); set('restart', { times: A.restart.times.concat([m[1] + ':' + m[2]]) }); }, onCancel: () => {} })));
+          box.appendChild(toggle('Warn players in chat', 'Says it 10, 5 and 1 minute before, then 10 seconds before.', A.restart.warn, v => set('restart', { warn: v })));
+          box.appendChild(toggle('Back up before restarting', 'Takes a fresh backup right before each scheduled restart.', A.restart.backupFirst, v => set('restart', { backupFirst: v })));
+          if (r.nextRestartMin != null && (A.restart.on || r.legacyRestart)) box.appendChild(row('Next restart', 'In ' + inT(r.nextRestartMin * 60000), '', null));
+          if (r.plugins) {
+            sec('Plugins');
+            box.appendChild(toggle('Check for plugin updates', 'Looks for newer versions of the plugins you installed from Modrinth and tells you here.', A.plugins.on, v => set('plugins', { on: v })));
+            box.appendChild(cyc('How often', '', [['daily', 'Every day'], ['weekly', 'Every week']], () => A.plugins.every, v => set('plugins', { every: v })));
+            box.appendChild(toggle('Update automatically and safely', 'When nobody is online: backs up, updates, and test-starts the server. If it will not start, the old plugins are put back.', A.plugins.safe, v => set('plugins', { safe: v })));
+            box.appendChild(row('Check now', 'See if any plugin has an update', '\u{1F50E}', async () => { toast('Checking\u2026'); const x = await X('sksPluginUpdates', { id }); if (!x.ok) say(x); else toast(x.list.length ? x.list.length + ' update' + (x.list.length === 1 ? '' : 's') + ': ' + x.list.map(u => u.title).slice(0, 3).join(', ') : 'Everything is up to date'); }));
+            box.appendChild(row('Update safely now', 'Backs up, updates, test-starts, and rolls back if the server will not start', '\u2B06', () => confirm('Update plugins now?', r.running ? 'The server stops for a minute and starts again.' : 'SKBox starts the server once to test it, then stops it again.', 'Update', async () => { const x = await withProgress('Updating plugins safely\u2026', null, () => X('sksSafeUpdate', { id })); toast(x.ok ? (x.updated && x.updated.length ? 'Updated ' + x.updated.length + '. The server is fine.' : 'Everything was already up to date') : (x.rolledBack ? 'It would not start, so the old plugins are back' : (x.error || 'That did not work'))); load(); })));
+          }
+          sec('Activity'); if (!r.log.length) box.appendChild(el('div', 'sub', 'Nothing yet. What SKBox does for you shows up here.')); r.log.slice(0, 15).forEach(e => box.appendChild(row(e.m, agoT(e.t), '', null)));
+          paneRestore(pane, keepI); };
+        load();
+      } else if (cid === 'doctor') {
+        h('Server Doctor'); sub('SKBox reads this server\u2019s logs and crash reports, tells you what is wrong in plain words, and can fix the common problems with one tap.'); const box = add(el('div'));
+        const fixedSet = new Set(); const fkey = f => f.id + '|' + ((f.fix && f.fix.arg) || '');   // a fix you already applied: the old log lines are still there, so show it as done until the server runs again
+        const run = async () => { const keepI = paneIdx(pane); box.innerHTML = ''; box.appendChild(el('div', 'sub', 'Checking\u2026')); const r = await X('sksDoctor', { id }); if (!box.isConnected) return; box.innerHTML = ''; if (!r || !r.ok) { box.appendChild(el('div', 'sub', (r && r.error) || 'Could not check.')); return; }
+          const busyS = ['starting', 'running', 'stopping'].includes(r.state);
+          if (r.healthy) box.appendChild(el('div', 'docok', '\u2705 <b>Nothing wrong found.</b><br><span class="sub">' + (r.checked ? 'The logs look healthy.' : 'There are no logs yet. Start the server once, then check again.') + '</span>'));
+          r.findings.forEach(f => { const card = el('div', 'docf'); card.innerHTML = '<h4>' + esc(f.title) + '</h4><p>' + esc(f.why) + '</p>' + (f.tip ? '<p class="sub">' + esc(f.tip) + '</p>' : ''); box.appendChild(card);
+            if (f.fix && fixedSet.has(fkey(f))) { card.classList.add('fixed'); card.appendChild(el('p', 'docdone', '\u2705 Fixed. Start the server to confirm.')); }
+            else if (f.fix) { const b = nav(el('button', 'btn p', esc(f.fix.label))); b.onclick = async () => {
+              if (f.fix.kind === 'backups' || f.fix.kind === 'plugins') { const m = items[f.fix.kind]; if (m) { sel = f.fix.kind; Object.values(items).forEach(x => x.classList.remove('sel')); m.classList.add('sel'); panel(f.fix.kind); const ff = pane.querySelector('[data-nav]'); if (ff) focus(ff); } return; }
+              if (busyS) return toast('Stop the server first, then use the fix');
+              const x = await withProgress('Fixing\u2026', null, () => X('sksDoctorFix', { id, kind: f.fix.kind, arg: f.fix.arg })); if (!x || !x.ok) say(x); else { toast(x.done || 'Fixed'); fixedSet.add(fkey(f)); } run(); }; card.appendChild(b); } });
+          const again = nav(el('button', 'btn', 'Check again')); again.onclick = run; box.appendChild(again);
+          const full = nav(el('button', 'btn', 'Open the full console')); full.onclick = () => { const m = items.console; if (m) { sel = 'console'; Object.values(items).forEach(x => x.classList.remove('sel')); m.classList.add('sel'); panel('console'); const ff = pane.querySelector('[data-nav]'); if (ff) focus(ff); } }; box.appendChild(full);
+          paneRestore(pane, keepI); };
+        run();
       } else if (cid === 'options') {
         h('Server options'); const can = () => { if (busyNow()) { toast('Stop the server first'); return false; } return true; };
         add(row('Rename', 'Only changes the name in SKBox', esc(s.name), () => osk({ title: 'Server name', value: s.name, submitLabel: 'Save', onDone: async v => { if (v && v.trim()) { await X('sksSet', { id, name: v }); K.go('server', { id, cat: 'options' }); } } })));
         const rams = [1, 2, 3, 4, 6, 8, 12, 16]; add(cyc('Memory', 'More helps with many players or plugins. Needs a restart.', rams.map(g => [g * 1024, g + ' GB']).concat(rams.some(g => g * 1024 === s.ram) ? [] : [[s.ram, gb(s.ram)]]), () => s.ram, v => { if (can()) { s.ram = v; X('sksSet', { id, ram: v }); } }));
+        add(row('Share this setup as a template', 'Saves a small file with the software, settings and plugins (no world, no passwords). Anyone with SKBox can make the same server from it.', '\u{1F4C4}', async () => { const x = await X('sksTemplateExport', { id }); if (!x || !x.ok) return say(x); X('sksCopy', { text: x.file }); toast('Saved ' + x.file.split(/[\\/]/).pop() + ' (' + x.plugins + ' plugin' + (x.plugins === 1 ? '' : 's') + ') · path copied'); }));
         add(toggle('Start with SKBox', 'Turns this server on when SKBox opens', !!s.autoStart, v => X('sksSet', { id, autoStart: v })));
         add(toggle('Restart if it crashes', 'Up to 3 times in 10 minutes', s.autoRestart !== false, v => X('sksSet', { id, autoRestart: v })));
         add(row('Extra Java options', s.jvm ? s.jvm : 'For experts. Leave empty if unsure.', '\u2192', () => { if (can()) osk({ title: 'Java options', value: s.jvm || '', submitLabel: 'Save', onDone: async v => { await X('sksSet', { id, jvm: v || '' }); K.go('server', { id, cat: 'options' }); } }); }));

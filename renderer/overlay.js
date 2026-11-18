@@ -31,7 +31,7 @@
   sk.on('padin', () => dropCatcher());
   window.addEventListener('keydown', () => dropCatcher(), true);
   function open(s) {
-    putCatcher(); reset(); st = s; S.settings = s.settings || {}; S.players = s.players || [null, null]; S.apps = s.apps || []; S.active = 0;
+    putCatcher(); reset(); st = s; lastTab = 'main'; S.settings = s.settings || {}; S.players = s.players || [null, null]; S.apps = s.apps || []; S.active = 0;
     { const skin = K.applySkin ? K.applySkin(S.settings) : 'glass'; if (skin === 'glass') { document.documentElement.style.setProperty('--a', S.settings.accent || '#2dd4bf'); document.documentElement.style.removeProperty('font-size'); } else document.documentElement.style.fontSize = K.skinScale !== 1 ? 'calc(clamp(13px, 2vh, 26px) * ' + K.skinScale + ')' : ''; }   // the SK menu wears the same theme
     K.padFromHelper = !!s.helper;
     if (OPAQUE) { const b = S.settings.bg || 'dynamic'; K.setWall(b.startsWith('file:') ? fileUrl(b.slice(5)) : (b === 'dynamic' ? '' : 'assets/bg/' + b + '.jpg')); }
@@ -44,7 +44,8 @@
   }
 
   // ---------- menu ----------
-  function build() {
+  let lastTab = 'main';
+  function build(focusId) {
     const root = $('#screen'); root.innerHTML = ''; root.className = 'ov'; mode = 'menu'; S.screen = 'overlay';
     hints([['A', 'Select'], ['B', 'Close'], ['S', 'SKBox home']]);
     S.backFn = () => sk.overlay.close(); S.startFn = () => sk.overlay.home();
@@ -55,7 +56,6 @@
     const qbar = el('div', 'qbar'), qb = {}; const qbtn = (key, text, fn) => { const b = nav(el('button', 'qb', text)); b.onclick = fn; qb[key] = b; qbar.appendChild(b); return b; };
     qbtn('vol', '\u{1F50A} Volume', () => sk.sys.volume('mute')).title = 'Mute / unmute the PC'; qb.vol._adjust = d => { sk.sys.volume(d < 0 ? 'down' : 'up'); K.snd && K.snd.play('move'); };
     qbtn('shot', '\u{1F4F8} Screenshot', () => shot()); qbtn('mic', '\u{1F3A4} Mic on', () => { sk.party.cmd('mute', { toggle: true }); }); qb.mic.style.display = 'none';
-    if (S.settings.menuQuick !== false) m.appendChild(qbar);
     if (S.settings.hud) { const hud = el('div', 'hud', 'CPU \u2026'); head.appendChild(hud); const upd = async () => { try { const p = await sk.perf.get(); hud.textContent = 'CPU ' + p.cpu + '%  \u00B7  RAM ' + (p.ramUsed / 1073741824).toFixed(1) + ' / ' + (p.ramTotal / 1073741824).toFixed(0) + ' GB'; } catch (_) {} }; upd(); timers.push(setInterval(upd, 3000)); }
     const party = K.partyUI ? K.partyUI.state() : null, inParty = !!(party && party.status === 'in');
     const groups = [
@@ -76,22 +76,39 @@
         ['shot', '\u{1F4F8}', 'Screenshot', () => shot(), 'Saves a picture to Pictures\\SKBox.'],
         ['power', '\u23FB', 'Power', () => power(), 'Sleep, restart or shut down.']]]
     ].map(g => [g[0], g[1].filter(x => x[0] !== 'close' || st.game)]);
-    const items = []; groups.forEach(g => { items.push(['#', g[0]]); g[1].forEach(x => items.push(x)); });
-    menuItems = {};
-    let first = true;
-    items.forEach(([id, ic, label, fn, desc]) => {
-      if (id === '#') { m.appendChild(el('div', 'mgrp', ic)); return; }
-      const b = nav(el('button', 'mi' + (id === 'close' ? ' danger' : ''), '<span>' + ic + '</span><em>' + esc(label) + '</em>')); menuItems[id] = b; b.dataset.id = id;
-      if (id === 'party') { const badge = el('i', 'mbadge' + (inParty ? ' on' : '')); badge.textContent = inParty ? String(party.members.length + 1) : ''; b.appendChild(badge); b._badge = badge; }
-      if (first) { b.dataset.first = ''; first = false; }
-      b._onfocus = () => { if (mode === 'menu') preview(id, label, desc, ic); };
-      b.onclick = fn;
-      if (id === 'vol') b._adjust = d => { sk.sys.volume(d < 0 ? 'down' : 'up'); sk.sys.volume(d < 0 ? 'down' : 'up'); K.snd && K.snd.play('move'); };
-      m.appendChild(b);
-    });
+    // SK menu 4.0: a sidebar of tabs. The Main tab holds what you reach for most (Resume, Home, Close game, Quick play, Volume, Screenshot);
+    // the other tabs hold the rest. Moving down the sidebar switches the tab; moving right (or A) goes into it.
+    const all = {}; groups.forEach(g => g[1].forEach(x => { all[x[0]] = x; }));
+    if (inParty) all.mic = ['mic', '\u{1F3A4}', 'Mute / unmute mic', () => { sk.party.cmd('mute', { toggle: true }); }, 'You are in a party. Turn your microphone off or on.'];
+    const pick = ids => ids.map(i => all[i]).filter(Boolean);
+    const tabs = [
+      ['main', '\u2302', 'Main', st.game ? 'Back to your game, or somewhere else' : 'Where to next', pick(['resume', 'home', 'close', 'quick', 'vol', 'shot', 'mic'])],
+      ['social', '\u{1F3A7}', 'Social', 'Party, messages and music', pick(['party', 'msg', 'music'])],
+      ['games', '\u{1F3AE}', 'Games', 'Your most recent games and apps. Starting another game closes the one you are in.', []],
+      ['system', '\u{1F5A5}', 'System', 'Controllers, windows, Remote play and power', pick(['players', 'windows', 'remote', 'power'])]
+    ];
+    menuItems = {}; const tabBtns = {}, tabOf = {}; tabs.forEach(t => t[4].forEach(x => { tabOf[x[0]] = t[0]; }));
+    const wantTab = tabOf[focusId] || lastTab || 'main';
+    function showTab(id) {
+      lastTab = id; const t = tabs.find(x => x[0] === id) || tabs[0]; Object.keys(tabBtns).forEach(k => tabBtns[k].classList.toggle('sel', k === t[0]));
+      menuItems = {}; panel.className = 'ovpanel'; panel.innerHTML = '<h2 class="ovt">' + esc(t[2]) + '</h2><p class="sub ovts">' + esc(t[3]) + '</p>'; const grid = el('div', 'actgrid'); panel.appendChild(grid);
+      if (t[0] === 'games') { if (!S.apps.length) panel.appendChild(el('p', 'sub', 'No games added yet. Add them from the SKBox home screen.')); else panel.appendChild(quickGrid()); return; }
+      t[4].forEach(([iid, ic, label, fn, desc], ix) => {
+        if (iid === 'vol') {   // volume: minus, mute, plus as three separate buttons, so left and right still move around the menu
+          const row = el('div', 'act volrow'); row.innerHTML = '<span class="ai">' + ic + '</span><div class="at"><b>Volume</b><small>Down, mute or up</small></div>'; const bs = el('div', 'volbtns');
+          [['\u2212', 'down'], ['Mute', 'mute'], ['+', 'up']].forEach(([t, d]) => { const vb = nav(el('button', 'vb', t)); vb.onclick = () => { sk.sys.volume(d); K.snd && K.snd.play('move'); }; bs.appendChild(vb); if (d === 'mute') { vb.dataset.id = 'vol'; menuItems.vol = vb; } }); row.appendChild(bs); grid.appendChild(row); return; }
+        const c = nav(el('button', 'act' + (iid === 'resume' ? ' big' : '') + (iid === 'close' ? ' danger' : ''), '<span class="ai">' + ic + '</span><div class="at"><b>' + esc(label) + '</b><small>' + esc(desc || '') + '</small></div>')); c.dataset.id = iid; menuItems[iid] = c; c.onclick = fn;
+        if (iid === 'party') { const badge = el('i', 'mbadge' + (inParty ? ' on' : '')); badge.textContent = inParty ? String(party.members.length + 1) : ''; c.appendChild(badge); c._badge = badge; }
+        grid.appendChild(c); });
+    }
+    tabs.forEach(([id, ic, label]) => { const b = nav(el('button', 'mi tab', '<span>' + ic + '</span><em>' + esc(label) + '</em>')); b.dataset.tab = id; tabBtns[id] = b;
+      b._onfocus = () => { if (mode === 'menu' && lastTab !== id) showTab(id); else if (mode === 'menu') Object.keys(tabBtns).forEach(k => tabBtns[k].classList.toggle('sel', k === id)); };
+      b.onclick = () => { showTab(id); const f = panel.querySelector('[data-nav]'); if (f) focus(f); }; m.appendChild(b); });
+    m.appendChild(el('div', 'ovgrow'));
+    const closeB = nav(el('button', 'mi tab quit', '<span>\u2716</span><em>Close menu</em>')); closeB.onclick = () => sk.overlay.close(); m.appendChild(closeB);
     K.partyOnState = s => { const bd = menuItems.party && menuItems.party._badge; if (bd && mode === 'menu') { const on = s.status === 'in'; bd.className = 'mbadge' + (on ? ' on' : ''); bd.textContent = on ? String(s.members.length + 1) : ''; } if (qb.mic) qb.mic.classList.toggle('on', s.status === 'in' && !s.me.muted); if (qb.mic) qb.mic.style.display = s.status === 'in' ? '' : 'none'; if (qb.mic) qb.mic.textContent = s.me && s.me.muted ? '\u{1F507} Muted' : '\u{1F3A4} Mic on'; };
     if (K.partyUI) K.partyOnState(K.partyUI.state());
-    root.append(m, panel); ensureFocus(root);
+    m.dataset.ngroup = 'side'; panel.dataset.ngroup = 'main'; root.append(m, panel); showTab(wantTab); { const f = (focusId && menuItems[focusId]) || menuItems.resume || panel.querySelector('[data-nav]'); if (f) focus(f); else ensureFocus(root); }
     timers.push(setInterval(() => { const t = head.querySelector('.t'); if (t && st.game) t.textContent = 'Playing for ' + minutes() + ' min \u00B7 ' + K.fmtTime(new Date()); }, 30000));
   }
   function partyPanel() { subView('party', 'Party', ''); panel.innerHTML = ''; K.partyUI.render(panel, { title: 'Party' }); }
@@ -103,7 +120,7 @@
       '<div class="pvgrid">' + tile(g ? 'Playing' : 'Running', g ? g.name : 'Nothing right now') + tile('Session', g ? minutes() + ' min' : '\u2014') + tile('Controllers', String((st && st.pads) || 0) + ' connected') + tile('Remote play', rp && rp.on ? (rp.client ? rp.client.name : 'On, waiting') : 'Off') + '</div>' +
       '<div class="pvfoot"><span class="pvkey">A</span> ' + (id === 'vol' ? 'Left and right change volume' : 'Open') + '</div>';
   }
-  function toMenu(id) { clearTimers(); if (mode === 'menu') return; build(); const b = $('#screen').querySelector('.mi[data-id="' + id + '"]'); if (b) focus(b); }
+  function toMenu(id) { clearTimers(); if (mode === 'menu') return; build(id); }
   function subView(id, title, sub) {
     if (K.partyUI) K.partyUI.detach(); mode = id; S.screen = 'overlay'; S.backFn = () => toMenu(id); S.startFn = () => toMenu(id);
     hints([['A', 'Select'], ['B', 'Back']]); panel.innerHTML = '<h2>' + esc(title) + '</h2>' + (sub ? '<p class="sub">' + esc(sub) + '</p>' : '');
@@ -201,13 +218,16 @@
   function quick() {
     subView('quick', 'Quick play', st.game ? 'Starting another game closes ' + st.game.name + '.' : 'Pick something to play.');
     if (!S.apps.length) { panel.appendChild(el('p', 'sub', 'No games added yet. Add them from the SKBox home screen.')); return; }
+    const grid = quickGrid(); panel.appendChild(grid); ensureFocus(panel.parentNode.querySelector('.ovpanel'), grid.firstChild);
+  }
+  function quickGrid() {
     const grid = el('div', 'qgrid');
     const stt = st.stats || {}; S.apps.slice().sort((x, y) => ((stt[y.id] || {}).last || 0) - ((stt[x.id] || {}).last || 0)).forEach((a, i) => {
       const t = nav(el('button', 'qt', '<small>' + esc(a.name) + '</small>')); if (a.cover) t.style.backgroundImage = 'url("' + fileUrl(a.cover) + '")'; if (i === 0) t.dataset.first = '';
       t.onclick = () => { const go = async () => { const r = await sk.launch({ id: a.id, name: a.name, exe: a.exe, args: a.args, cover: a.cover, fs: a.fs || 'auto', compat: !!a.compat, replace: true }); if (!r.ok) toast(r.error || 'Could not start that.'); else sk.overlay.close(false); }; if (st.game) confirm('Switch games?', 'This closes ' + st.game.name + ' and starts ' + a.name + '.', 'Switch', go); else go(); };
       grid.appendChild(t);
     });
-    panel.appendChild(grid); ensureFocus(panel.parentNode.querySelector('.ovpanel'), grid.firstChild);
+    return grid;
   }
 
   // ---------- players ----------

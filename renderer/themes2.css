@@ -114,3 +114,74 @@ html.skin-candy .tile .ltr,html.skin-sakura .tile .ltr{color:#fff;text-shadow:0 
 html.skin-candy #hints,html.skin-candy #hints *{color:#5b21b6;text-shadow:0 1px 0 rgba(255,255,255,.8)}
 html.skin-sakura #hints,html.skin-sakura #hints *{color:#7a2347;text-shadow:0 1px 0 rgba(255,255,255,.8)}
 html.skin-candy .sclock,html.skin-candy .sclock b,html.skin-sakura .sclock,html.skin-sakura .sclock b{color:var(--text)}
+
+/* ===== Themes, part 3: Redstone, Tokyo Neon, Deep Ocean ===== */
+
+html.skin-redstone body{background:#140b0b}
+html.skin-redstone body::before{content:'';position:fixed;inset:0;z-index:0;background:
+ radial-gradient(55% 45% at 50% 100%,rgba(255,60,40,.28),transparent 70%),
+ repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 4px,transparent 4px 64px),
+ repeating-linear-gradient(90deg,rgba(0,0,0,.28) 0 4px,transparent 4px 64px),#1d1111}
+html.skin-redstone body::after{content:'';position:fixed;inset:0;z-index:0;pointer-events:none;background:radial-gradient(circle,rgba(255,70,50,.5) 0 2px,transparent 3px) 0 0/120px 120px,radial-gradient(circle,rgba(255,120,60,.35) 0 1.5px,transparent 2.5px) 60px 60px/120px 120px;animation:embers 14s linear infinite;opacity:.7}
+html.skin-redstone.no-fx body::after{animation:none}
+html.skin-redstonekeyframes embers{from{background-position:0 0,60px 60px}to{background-position:0 -240px,60px -180px}}
+html.skin-redstone #shade{background:rgba(10,4,4,.3)}
+html.skin-redstone:not(.no-fx) .bg:not(.wall){opacity:0!important}
+html.skin-redstone :is(.item,.box,.pcard,.scard,.pm,.mcard,.wdg,.srow,.sfield,.chip,.mi,.qb,.dhero,.dhero2,.dcard,.dchart,.dcon,.dplayers,.pcode,.ovpanel,.ovmenu,#toast,.pane,.menu,.act,.docf,.docok){background:linear-gradient(180deg,#352121,#2a1919);border:3px solid #130808;box-shadow:inset 3px 3px 0 rgba(255,150,130,.14),inset -3px -3px 0 rgba(0,0,0,.45),0 8px 0 rgba(0,0,0,.4)}
+html.skin-redstone :is(.item.focus,.pcard.focus,.scard.focus,.pm.focus,.mcard.focus,.srow.focus,.mi.focus,.qb.focus,.chip.focus,.wdg.focus,.act.focus){background:linear-gradient(180deg,#4a2626,#391d1d);border-color:var(--a);box-shadow:inset 3px 3px 0 rgba(255,190,170,.2),inset -3px -3px 0 rgba(0,0,0,.45),0 0 0 3px rgba(255,60,40,.45),0 0 26px rgba(255,60,40,.4)}
+html.skin-redstone :is(.item,.box,.pcard,.scard,.pm,.mcard,.pane,.menu,.dhero,.dhero2,.dcard,.dchart,.dcon,.dplayers,.ovpanel,.act,.docf,.docok){border-radius:.25rem!important}html.skin-redstone :is(.btn,.chip,.mi,.qb,.srow,.sfield){border-radius:.2rem!important}
+html.skin-redstone .btn{background:#4a2a2a;color:#ffe8e4;border:3px solid #130808;box-shadow:inset 2px 2px 0 rgba(255,170,150,.2),inset -2px -2px 0 rgba(0,0,0,.4);text-transform:uppercase;letter-spacing:.06em;font-weight:800}
+html.skin-redstone .btn.p{background:linear-gradient(180deg,#ff5a44,#c92a1a);color:#fff;text-shadow:0 2px 0 rgba(0,0,0,.4)}
+html.skin-redstone .btn.danger{background:#6a1a1a;color:#ffd0d0}
+html.skin-redstone :is(h1,h2,h3){font-family:var(--dfont);text-transform:uppercase;letter-spacing:.06em;color:#ffd9d2;text-shadow:3px 3px 0 #000}
+html.skin-redstone .tile{border:4px solid #130808;border-radius:.2rem!important;box-shadow:0 8px 0 rgba(0,0,0,.45)}html.skin-redstone .tile.focus{border-color:var(--a);box-shadow:0 0 0 3px rgba(255,60,40,.5),0 0 30px rgba(255,60,40,.5)}
+
+
+html.skin-tokyo body{background:#0a0614}
+html.skin-tokyo body::before{content:'';position:fixed;inset:0;z-index:0;background:
+ radial-gradient(40% 40% at 15% 25%,rgba(255,40,170,.28),transparent 70%),
+ radial-gradient(45% 45% at 85% 70%,rgba(40,200,255,.26),transparent 70%),
+ repeating-linear-gradient(90deg,rgba(255,255,255,.025) 0 1px,transparent 1px 90px),linear-gradient(180deg,#0d0820,#06030f)}
+html.skin-tokyo body::after{content:'';position:fixed;left:0;right:0;bottom:0;height:34%;z-index:0;pointer-events:none;background:linear-gradient(180deg,transparent,rgba(255,40,170,.18)),repeating-linear-gradient(90deg,rgba(255,60,190,.35) 0 2px,transparent 2px 60px);-webkit-mask:linear-gradient(180deg,transparent,#000);mask:linear-gradient(180deg,transparent,#000);opacity:.8}
+html.skin-tokyo #shade{background:rgba(5,2,12,.25)}
+html.skin-tokyo:not(.no-fx) .bg:not(.wall){opacity:0!important}
+html.skin-tokyo :is(.item,.box,.pcard,.scard,.pm,.mcard,.wdg,.srow,.sfield,.chip,.mi,.qb,.dhero,.dhero2,.dcard,.dchart,.dcon,.dplayers,.pcode,.ovpanel,.ovmenu,#toast,.pane,.menu,.act,.docf,.docok){background:rgba(16,8,34,.86);border:1px solid rgba(255,60,190,.45);box-shadow:0 0 0 1px rgba(40,200,255,.12),0 0 22px rgba(255,40,170,.15),inset 0 0 24px rgba(255,40,170,.06)}
+html.skin-tokyo :is(.item.focus,.pcard.focus,.scard.focus,.pm.focus,.mcard.focus,.srow.focus,.mi.focus,.qb.focus,.chip.focus,.wdg.focus,.act.focus){background:rgba(34,14,62,.94);border-color:#33d6ff;box-shadow:0 0 0 1px #33d6ff,0 0 30px rgba(51,214,255,.55),0 0 60px rgba(255,40,170,.25)}
+html.skin-tokyo :is(.item,.box,.pcard,.scard,.pm,.mcard,.pane,.menu,.dhero,.dhero2,.dcard,.dchart,.dcon,.dplayers,.ovpanel,.act,.docf,.docok){border-radius:.9rem!important}html.skin-tokyo :is(.btn,.chip,.mi,.qb,.srow,.sfield){border-radius:.7rem!important}
+html.skin-tokyo .btn{background:transparent;color:#ff7fd5;border:1px solid #ff3fb8;text-transform:uppercase;letter-spacing:.12em;font-size:.85em;box-shadow:0 0 14px rgba(255,63,184,.3),inset 0 0 12px rgba(255,63,184,.12)}
+html.skin-tokyo .btn.p{background:linear-gradient(90deg,#ff3fb8,#7c3aed);color:#fff;border-color:transparent;box-shadow:0 0 22px rgba(255,63,184,.55)}
+html.skin-tokyo .btn.danger{color:#ff8a8a;border-color:#ff4d4d;box-shadow:0 0 14px rgba(255,77,77,.3)}
+html.skin-tokyo :is(h1,h2,h3){font-family:var(--dfont);text-transform:uppercase;letter-spacing:.14em;color:#fff;text-shadow:0 0 12px #ff3fb8,0 0 28px rgba(255,63,184,.6)}
+html.skin-tokyo .tile{border:1px solid rgba(255,60,190,.6);box-shadow:0 0 22px rgba(255,40,170,.25)}html.skin-tokyo .tile.focus{border-color:#33d6ff;box-shadow:0 0 0 1px #33d6ff,0 0 40px rgba(51,214,255,.6)}
+
+
+html.skin-deepsea body{background:#03121c}
+html.skin-deepsea body::before{content:'';position:fixed;inset:0;z-index:0;background:
+ radial-gradient(70% 50% at 50% -10%,rgba(80,220,255,.28),transparent 70%),
+ radial-gradient(50% 40% at 85% 100%,rgba(255,120,110,.14),transparent 70%),linear-gradient(180deg,#06293a,#03121c 55%,#020a12)}
+html.skin-deepsea body::after{content:'';position:fixed;inset:0;z-index:0;pointer-events:none;background:
+ radial-gradient(circle,rgba(190,245,255,.55) 0 3px,transparent 4px) 0 0/170px 230px,
+ radial-gradient(circle,rgba(190,245,255,.4) 0 2px,transparent 3px) 80px 110px/130px 190px,
+ radial-gradient(circle,rgba(190,245,255,.3) 0 4px,transparent 5px) 40px 60px/230px 310px;animation:bubbles 22s linear infinite;opacity:.8}
+html.skin-deepsea.no-fx body::after{animation:none}
+html.skin-deepseakeyframes bubbles{from{background-position:0 0,80px 110px,40px 60px}to{background-position:0 -460px,80px -380px,40px -620px}}
+html.skin-deepsea #shade{background:rgba(2,10,16,.2)}
+html.skin-deepsea:not(.no-fx) .bg:not(.wall){opacity:0!important}
+html.skin-deepsea :is(.item,.box,.pcard,.scard,.pm,.mcard,.wdg,.srow,.sfield,.chip,.mi,.qb,.dhero,.dhero2,.dcard,.dchart,.dcon,.dplayers,.pcode,.ovpanel,.ovmenu,#toast,.pane,.menu,.act,.docf,.docok){background:rgba(8,40,58,.7);border:1px solid rgba(120,230,255,.28);-webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2);box-shadow:0 12px 34px rgba(0,0,0,.4),inset 0 1px 0 rgba(200,250,255,.1)}
+html.skin-deepsea :is(.item.focus,.pcard.focus,.scard.focus,.pm.focus,.mcard.focus,.srow.focus,.mi.focus,.qb.focus,.chip.focus,.wdg.focus,.act.focus){background:rgba(12,62,88,.85);border-color:#6fe3ff;box-shadow:0 0 0 2px rgba(111,227,255,.35),0 0 32px rgba(80,220,255,.35)}
+html.skin-deepsea :is(.item,.box,.pcard,.scard,.pm,.mcard,.pane,.menu,.dhero,.dhero2,.dcard,.dchart,.dcon,.dplayers,.ovpanel,.act,.docf,.docok){border-radius:1.3rem!important}html.skin-deepsea :is(.btn,.chip,.mi,.qb,.srow,.sfield){border-radius:1rem!important}
+html.skin-deepsea .btn{background:rgba(120,230,255,.1);color:#d8f8ff;border:1px solid rgba(120,230,255,.4)}
+html.skin-deepsea .btn.p{background:linear-gradient(135deg,#38d4ff,#4a8cff);color:#03202e;border-color:transparent;font-weight:800}
+html.skin-deepsea .btn.danger{background:#b24a4a;color:#fff;border-color:transparent}
+html.skin-deepsea :is(h1,h2,h3){font-family:var(--dfont);color:#e2fbff;letter-spacing:.02em;text-shadow:0 2px 14px rgba(80,220,255,.4)}
+html.skin-deepsea .tile{border:1px solid rgba(120,230,255,.4);box-shadow:0 14px 30px rgba(0,0,0,.5)}html.skin-deepsea .tile.focus{border-color:#6fe3ff;box-shadow:0 0 0 3px rgba(111,227,255,.45),0 0 36px rgba(80,220,255,.4)}
+
+
+/* ===== your own look: corner style and text style (Settings > Themes > My looks) ===== */
+html[data-radius="sharp"] :is(.item,.box,.pcard,.scard,.pm,.mcard,.pane,.menu,.dhero,.dhero2,.dcard,.dchart,.dcon,.dplayers,.ovpanel,.act,.docf,.docok){border-radius:.3rem!important}html[data-radius="sharp"] :is(.btn,.chip,.mi,.qb,.srow,.sfield){border-radius:.25rem!important}
+html[data-radius="soft"] :is(.item,.box,.pcard,.scard,.pm,.mcard,.pane,.menu,.dhero,.dhero2,.dcard,.dchart,.dcon,.dplayers,.ovpanel,.act,.docf,.docok){border-radius:1.1rem!important}html[data-radius="soft"] :is(.btn,.chip,.mi,.qb,.srow,.sfield){border-radius:.8rem!important}
+html[data-radius="round"] :is(.item,.box,.pcard,.scard,.pm,.mcard,.pane,.menu,.dhero,.dhero2,.dcard,.dchart,.dcon,.dplayers,.ovpanel,.act,.docf,.docok){border-radius:2rem!important}html[data-radius="round"] :is(.btn,.chip,.mi,.qb,.srow,.sfield){border-radius:1.6rem!important}
+html[data-radius]:not([data-radius=""]) :is(.item,.box,.pcard,.scard,.pm,.mcard,.pane,.menu,.dhero,.dhero2,.dcard,.dchart,.dcon,.dplayers,.ovpanel,.act,.docf,.docok,.btn,.chip,.mi,.qb,.srow,.sfield){clip-path:none!important}
+html[data-fonts="serif"] body,html[data-fonts="serif"] :is(.btn,.mi,.item,.chip,input,textarea){font-family:'Lora',Georgia,serif!important}
+html[data-fonts="mono"] body,html[data-fonts="mono"] :is(.btn,.mi,.item,.chip,input,textarea){font-family:'Cascadia Mono',Consolas,'Courier New',monospace!important}
+html[data-fonts="display"] :is(h1,h2,h3,.btn,.mgrp,.mi em,.at b){font-family:'Archivo Black','Arial Black',sans-serif!important}
