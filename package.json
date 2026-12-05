@@ -1,7 +1,7 @@
 {
   "name": "skbox",
   "productName": "SKBox",
-  "version": "1.30.0",
+  "version": "1.31.0",
   "description": "SKBox: a console-style media center for PC",
   "main": "src/main.js",
   "author": "SK",
@@ -12,7 +12,9 @@
     "release": "electron-builder --win --publish always"
   },
   "dependencies": {
-    "electron-updater": "^6.3.9"
+    "basic-ftp": "^6.2.6",
+    "electron-updater": "^6.3.9",
+    "ssh2": "^1.17.0"
   },
   "devDependencies": {
     "electron": "github:castlabs/electron-releases#v33.4.9+wvcus",
@@ -56,6 +58,7 @@
     ],
     "electronVersion": "33.4.9",
     "electronDist": "node_modules/electron/dist",
-    "afterPack": "build/vmp-sign.js"
+    "afterPack": "build/vmp-sign.js",
+    "npmRebuild": false
   }
 }

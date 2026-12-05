@@ -212,6 +212,9 @@ public static class SkHelper
                     case "IK": // key by scancode: sc ext down
                         if (p.Length > 3 && int.TryParse(p[1], out a) && int.TryParse(p[2], out b) && int.TryParse(p[3], out c) && a > 0 && a < 0x80) { SendKey(a, b, c != 0); return true; }
                         return false;
+                    case "IT": // type text: comma separated UTF-16 code units (works in any app, no keyboard layout needed)
+                        if (p.Length > 1) { TypeUnits(p[1]); return true; }
+                        return false;
                     case "IR": // release everything that is held
                         foreach (int id in new List<int>(heldKeys)) SendKey(id & 0xFF, (id & 0x100) != 0 ? 1 : 0, false);
                         for (int i = 0; i < 5; i++) if (heldBtn[i]) { heldBtn[i] = false; uint f2 = i == 0 ? 0x0004u : i == 2 ? 0x0010u : i == 1 ? 0x0040u : 0x0100u; SendMouse(0, 0, i == 3 ? 1u : i == 4 ? 2u : 0u, f2); }
@@ -526,7 +529,7 @@ public static class SkHelper
     }
     static void PollPads()
     {
-        int count = 0, slot = 0;
+        int count = 0, slot = 0; bool deskDone = false;
         bool doBat = DateTime.UtcNow >= nextBat;
         for (uint i = 0; i < 4; i++)
         {
@@ -538,6 +541,9 @@ public static class SkHelper
                 c[0] = (b & 1) != 0 || g.sThumbLY > 16000; c[1] = (b & 2) != 0 || g.sThumbLY < -16000; c[2] = (b & 4) != 0 || g.sThumbLX < -16000; c[3] = (b & 8) != 0 || g.sThumbLX > 16000;
                 c[4] = (b & 0x1000) != 0; c[5] = (b & 0x2000) != 0; c[6] = (b & 0x4000) != 0; c[7] = (b & 0x8000) != 0; c[8] = (b & 0x0100) != 0; c[9] = (b & 0x0200) != 0; c[10] = (b & 0x0010) != 0; c[11] = (b & 0x0020) != 0;
                 Feed("x" + i, sl, c); if (doBat) PollBattery(i, sl); slot++;
+                if (deskOn && !screenOff && !deskDone) { DeskStep(g); deskDone = true; }
+                if (screenOff && (b != 0 || Math.Abs((int)g.sThumbLX) > 12000 || Math.Abs((int)g.sThumbLY) > 12000 || g.bLeftTrigger > 100 || g.bRightTrigger > 100) && (DateTime.UtcNow - screenOffAt).TotalMilliseconds > 1200) ScreenPower(true);
+                DeskChordCheck(b);
             }
             else { Press("x" + i, false, false); }
         }
@@ -562,6 +568,105 @@ public static class SkHelper
         if (count != pendingCount) { pendingCount = count; countSince = DateTime.UtcNow; }
         if (pendingCount != lastCount && (DateTime.UtcNow - countSince).TotalMilliseconds > 900) { lastCount = pendingCount; Emit("PADS " + lastCount); Emit("DIAG xinputmode " + xmode + " pads " + lastCount); }
     }
+
+
+    // ---------------- typing text into whatever has focus ----------------
+    static void TypeUnits(string csv)
+    {
+        List<INPUT> list = new List<INPUT>(); string[] parts = csv.Split(',');
+        for (int i = 0; i < parts.Length && i < 400; i++)
+        {
+            int cu; if (!int.TryParse(parts[i], out cu) || cu < 1 || cu > 65535) continue;
+            if (cu == 10 || cu == 13) { if (cu == 13 && i + 1 < parts.Length && parts[i + 1] == "10") continue; TypeScan(list, 0x1C); continue; }
+            if (cu == 9) { TypeScan(list, 0x0F); continue; }
+            INPUT d = new INPUT(); d.type = 1; d.u.ki.wScan = (ushort)cu; d.u.ki.dwFlags = 0x0004;
+            INPUT u = new INPUT(); u.type = 1; u.u.ki.wScan = (ushort)cu; u.u.ki.dwFlags = 0x0004 | 0x0002;
+            list.Add(d); list.Add(u);
+        }
+        for (int off = 0; off < list.Count; off += 64)
+        {
+            int n = Math.Min(64, list.Count - off); INPUT[] chunk = new INPUT[n]; list.CopyTo(off, chunk, 0, n);
+            SendInput((uint)n, chunk, Marshal.SizeOf(typeof(INPUT))); Thread.Sleep(4);
+        }
+    }
+    static void TypeScan(List<INPUT> list, int sc)
+    {
+        INPUT d = new INPUT(); d.type = 1; d.u.ki.wScan = (ushort)sc; d.u.ki.dwFlags = 0x0008;
+        INPUT u = new INPUT(); u.type = 1; u.u.ki.wScan = (ushort)sc; u.u.ki.dwFlags = 0x0008 | 0x0002;
+        list.Add(d); list.Add(u);
+    }
+
+    // ---------------- screen off / on (like the Switch's sleep: the PC keeps running) ----------------
+    static volatile bool screenOff = false; static DateTime screenOffAt = DateTime.MinValue;
+    static void ScreenPower(bool on)
+    {
+        try { PostMessage(new IntPtr(0xFFFF), 0x0112, new IntPtr(0xF170), new IntPtr(on ? -1 : 2)); } catch (Exception) { }
+        if (on) { lock (inLock) { SendMouse(1, 0, 0, 0x0001); SendMouse(-1, 0, 0, 0x0001); } }
+        screenOff = !on; screenOffAt = DateTime.UtcNow; Emit("SCREEN " + (on ? "on" : "off"));
+    }
+
+    // ---------------- desktop mode: the controller drives the mouse and keyboard ----------------
+    // For apps that have no controller support (launchers, installers, Windows itself). Left stick = mouse, right stick = scroll,
+    // A / right trigger = left click, X / left trigger = right click, B = Esc, Y = on-screen keyboard, d-pad = arrows,
+    // LB = Alt+Tab, RB = Tab, Start = Windows key, View = Task view, right stick click = middle click.
+    static volatile bool deskOn = false; static volatile int deskSpeed = 5; static volatile bool deskChord = true;
+    static double scrollAcc = 0, scrollAccH = 0; static ushort deskPrev = 0;
+    static DateTime viewStartAt = DateTime.MinValue; static bool viewStartFired = false;
+    static void DeskBtn(int b, bool dn)
+    {
+        lock (inLock)
+        {
+            if (heldBtn[b] == dn) return; heldBtn[b] = dn;
+            uint f = b == 0 ? (dn ? 0x0002u : 0x0004u) : b == 2 ? (dn ? 0x0008u : 0x0010u) : (dn ? 0x0020u : 0x0040u);
+            SendMouse(0, 0, 0, f);
+        }
+    }
+    static void DeskKey(int sc, int ext, bool dn) { lock (inLock) { SendKey(sc, ext, dn); } }
+    static void DeskTap(int sc, int ext) { DeskKey(sc, ext, true); DeskKey(sc, ext, false); }
+    static double Axis(short v)
+    {
+        double a = Math.Abs((double)v); const double dz = 7849.0; if (a <= dz) return 0; double t = (a - dz) / (32767.0 - dz); if (t > 1) t = 1;
+        return v < 0 ? -t : t;
+    }
+    static void DeskStep(XINPUT_GAMEPAD g)
+    {
+        ushort b = g.wButtons; ushort ch = (ushort)(b ^ deskPrev); bool lt = g.bLeftTrigger > 120, rt = g.bRightTrigger > 120;
+        // pointer: quadratic response (fine control near the middle), speed 1..10
+        double mx = Axis(g.sThumbLX), my = Axis(g.sThumbLY); double top = 3.0 + deskSpeed * 2.4;
+        if (mx != 0 || my != 0) { double fx = Math.Sign(mx) * mx * mx * top, fy = -Math.Sign(my) * my * my * top; int dx = (int)Math.Round(fx), dy = (int)Math.Round(fy); if (dx == 0 && fx != 0) dx = fx > 0 ? 1 : -1; if (dy == 0 && fy != 0) dy = fy > 0 ? 1 : -1; if (dx != 0 || dy != 0) lock (inLock) { SendMouse(dx, dy, 0, 0x0001); } }
+        // scroll
+        double sx = Axis(g.sThumbRX), sy = Axis(g.sThumbRY);
+        if (sy != 0) { scrollAcc += Math.Sign(sy) * sy * sy * 70.0; int w = (int)scrollAcc; if (Math.Abs(w) >= 8) { scrollAcc -= w; lock (inLock) { SendMouse(0, 0, unchecked((uint)w), 0x0800); } } } else scrollAcc = 0;
+        if (sx != 0) { scrollAccH += Math.Sign(sx) * sx * sx * 70.0; int w2 = (int)scrollAccH; if (Math.Abs(w2) >= 8) { scrollAccH -= w2; lock (inLock) { SendMouse(0, 0, unchecked((uint)w2), 0x1000); } } } else scrollAccH = 0;
+        // clicks: A or right trigger = left (hold to drag), X or left trigger = right, stick click = middle
+        DeskBtn(0, (b & 0x1000) != 0 || rt); DeskBtn(2, (b & 0x4000) != 0 || lt); DeskBtn(1, (b & 0x0080) != 0);
+        // keys
+        if ((ch & 0x2000) != 0) DeskKey(0x01, 0, (b & 0x2000) != 0);                        // B = Esc
+        if ((ch & 0x0001) != 0) DeskKey(0x48, 1, (b & 0x0001) != 0);                        // d-pad = arrows (held keys repeat by themselves)
+        if ((ch & 0x0002) != 0) DeskKey(0x50, 1, (b & 0x0002) != 0);
+        if ((ch & 0x0004) != 0) DeskKey(0x4B, 1, (b & 0x0004) != 0);
+        if ((ch & 0x0008) != 0) DeskKey(0x4D, 1, (b & 0x0008) != 0);
+        if ((ch & 0x0200) != 0) DeskKey(0x0F, 0, (b & 0x0200) != 0);                        // RB = Tab
+        if ((ch & 0x0100) != 0 && (b & 0x0100) != 0) { DeskKey(0x38, 0, true); DeskTap(0x0F, 0); DeskKey(0x38, 0, false); }   // LB = Alt+Tab
+        if ((ch & 0x0010) != 0 && (b & 0x0010) != 0) { DeskKey(0x5B, 1, true); DeskKey(0x5B, 1, false); }                     // Start = Windows key
+        if ((ch & 0x0020) != 0 && (b & 0x0020) != 0) { DeskKey(0x5B, 1, true); DeskTap(0x0F, 0); DeskKey(0x5B, 1, false); }   // View = Task view
+        if ((ch & 0x8000) != 0 && (b & 0x8000) != 0) Emit("DESK osk" + FgInfo());                      // Y = on-screen keyboard
+        deskPrev = b;
+    }
+    static void DeskRelease()
+    {
+        lock (inLock) { for (int i = 0; i < 3; i++) if (heldBtn[i]) { heldBtn[i] = false; SendMouse(0, 0, 0, i == 0 ? 0x0004u : i == 2 ? 0x0010u : 0x0040u); } foreach (int id in new List<int>(heldKeys)) SendKey(id & 0xFF, (id & 0x100) != 0 ? 1 : 0, false); }
+        deskPrev = 0; scrollAcc = 0; scrollAccH = 0;
+    }
+    // View + Start held for a second and a half switches desktop mode on or off, from anywhere (the app decides what that means)
+    static void DeskChordCheck(ushort b)
+    {
+        bool both = (b & 0x0030) == 0x0030;
+        if (!both || !deskChord) { viewStartAt = DateTime.MinValue; viewStartFired = false; return; }
+        if (viewStartAt == DateTime.MinValue) viewStartAt = DateTime.UtcNow; else if (!viewStartFired && (DateTime.UtcNow - viewStartAt).TotalMilliseconds > 1500) { viewStartFired = true; Emit("DESK toggle"); }
+    }
+
+    public static int Main(string[] args) { Run(); return 0; }
 
     // ---------------- main loop ----------------
     public static void Run()
@@ -598,6 +703,9 @@ public static class SkHelper
                     }
                     else if (p[0] == "FIXFS" && p.Length > 1) { long hv5; if (long.TryParse(p[1], out hv5)) { IntPtr hh5 = new IntPtr(hv5); Thread t5 = new Thread(delegate() { FixFs(hh5); }); t5.IsBackground = true; t5.Start(); } }
                     else if (p[0] == "PADIN") padIn = p.Length > 1 && p[1] == "1";
+                    else if (p[0] == "DESK") { bool dn = p.Length > 1 && p[1] == "1"; int sp; if (p.Length > 2 && int.TryParse(p[2], out sp)) deskSpeed = Math.Max(1, Math.Min(10, sp)); if (p.Length > 3) deskChord = p[3] != "0"; if (!dn && deskOn) DeskRelease(); deskOn = dn; Emit("DESK " + (dn ? "on" : "off")); }
+                    else if (p[0] == "SCREEN" && p.Length > 1) ScreenPower(p[1] == "1");
+                    else if (p[0] == "BATQ") { lastBat.Clear(); nextBat = DateTime.MinValue; }
                     else if (p[0] == "QUIT") quit = true;
                 }
                 catch (Exception e) { Emit("ERR " + e.Message.Replace('\n', ' ')); }

@@ -31,12 +31,31 @@
     const set = (t, p) => { if (!L.isConnected) return; if (t) b.querySelector('.ptext').textContent = t; if (p != null) b.querySelector('.pbar i').style.width = Math.max(2, Math.min(100, p)) + '%'; };
     return { set, close: () => { if (L.isConnected) closeLayer(L); } };
   }
+
+  // ---------- where a server lives (any drive) ----------
+  const gbT2 = b => b >= 1073741824 ? (b / 1073741824).toFixed(b >= 107374182400 ? 0 : 1) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
+  const driveLine = d => d.label + '  \u00B7  ' + gbT2(d.freeBytes) + ' free of ' + gbT2(d.totalBytes) + (d.current ? '  \u00B7  where servers normally go' : '');
+  // asks which drive; calls back with { path, label } (path '' = the normal place)
+  async function pickDrive(chosen, done) {
+    const r = await X('sksDrives'); if (!r || !r.ok) return say(r);
+    const cur = r.drives.find(d => d.current), curTxt = 'The normal place' + (r.current ? ' (' + r.current + ')' : ''), curFree = cur ? '  \u00B7  ' + gbT2(cur.freeBytes) + ' free' : '';
+    const items = [{ label: curTxt + curFree + (!chosen ? '  \u2713' : ''), fn: () => done({ path: '', label: curTxt }) }];
+    r.drives.forEach(d => { if (d.current) return; items.push({ label: driveLine(d) + (chosen === d.path ? '  \u2713' : ''), fn: () => done({ path: d.path, label: d.label + ' \u00B7 ' + gbT2(d.freeBytes) + ' free' }) }); });
+    items.push({ label: 'Type a drive or folder\u2026', fn: () => osk({ title: 'Drive or folder, like D:\\', value: '', submitLabel: 'Use it', onDone: v => { v = (v || '').trim(); if (v) done({ path: v, label: v }); } }) });
+    items.push({ label: 'Cancel', fn: () => {} }); menu('Where should it live?', items);
+  }
+  // a progress box that B can cancel
+  function cancelProgress(title, onCancel) {
+    const L = el('div', 'layer'), b = el('div', 'box', '<h3>' + esc(title) + '</h3><p class="ptext">Starting\u2026</p><div class="pbar"><i style="width:0%"></i></div><p class="sub">Press B to cancel. What is already downloaded is kept if you stop early.</p>'); L.appendChild(b); openLayer(L, () => onCancel());
+    const set = (t, p) => { if (!L.isConnected) return; if (t) b.querySelector('.ptext').textContent = t; if (p != null) b.querySelector('.pbar i').style.width = Math.max(2, Math.min(100, p)) + '%'; };
+    return { set, close: () => { if (L.isConnected) closeLayer(L); } };
+  }
   const withProgress = async (title, id, fn) => { const pl = progressLayer(title); K.sksOnProg = m => { if (!m || (id && m.id !== id)) return; pl.set(m.text, m.pct); }; try { return await fn(pl); } finally { K.sksOnProg = null; pl.close(); } };
   const card = s => {
     const st = s.missing ? ['Folder missing', 'bad'] : stOf(s), on = s.state === 'running', hue = [...String(s.name)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 360, 11), last = statHist[s.id + ':last'];
     const av = s.icon ? '<img class="sicon" src="' + esc(K.fileUrl(s.icon)) + '" alt="">' : '<div class="sicon sletter" style="background:linear-gradient(145deg,hsl(' + hue + ',55%,42%),hsl(' + ((hue + 40) % 360) + ',60%,22%))">' + esc(String(s.name).slice(0, 1).toUpperCase()) + '</div>';
     const stats = on ? '<div class="sc-stats"><span>\u{1F465} ' + s.players.length + (s.maxPlayers ? '/' + s.maxPlayers : '') + '</span>' + (last && last.id === s.id ? '<span>CPU ' + Math.round(last.cpu) + '%</span><span>' + (last.mem >= 1073741824 ? (last.mem / 1073741824).toFixed(1) + ' GB' : Math.round(last.mem / 1048576) + ' MB') + '</span>' : '<span>' + fmtUp(s.startedAt) + '</span>') + '</div>' : '<div class="sc-stats dim"><span>' + gb(s.ram) + ' memory</span></div>';
-    return av + '<div class="sc-top"><span class="sdot s-' + st[1] + '"></span><em>' + st[0] + '</em></div><b>' + esc(s.name) + '</b><small>' + esc(s.typeName + ' ' + s.version) + '</small>' + stats;
+    return av + '<div class="sc-top"><span class="sdot s-' + st[1] + '"></span><em>' + st[0] + '</em></div><b>' + esc(s.name) + '</b><small>' + esc(s.typeName + ' ' + s.version + (s.drive ? ' \u00B7 ' + s.drive : '')) + '</small>' + stats;
   };
 
   // ---------- list ----------
@@ -97,7 +116,7 @@
   async function createFlow(totalMB) {
     const types = [['paper', 'Paper'], ['fabric', 'Fabric'], ['purpur', 'Purpur'], ['vanilla', 'Vanilla']], blurbs = { paper: 'Fast and plugin-ready. The best choice for most servers.', fabric: 'Light and fast, for mods instead of plugins.', purpur: 'Paper with extra gameplay options.', vanilla: 'The plain Mojang server. No plugins or mods.' };
     const rams = [1, 2, 3, 4, 6, 8, 12, 16].filter(g => g * 1024 <= totalMB * 0.75), ramDef = rams.includes(4) && totalMB >= 15000 ? 4 : (rams.includes(2) ? 2 : rams[0] || 1);
-    const f = { name: 'My Server', type: 'paper', version: '', ram: ramDef, port: 25565, gamemode: 'survival', difficulty: 'easy', eula: false }; let vers = [], loading = true;
+    const f = { name: 'My Server', type: 'paper', version: '', ram: ramDef, port: 25565, gamemode: 'survival', difficulty: 'easy', eula: false, drive: '', driveLabel: 'The normal place' }; let vers = [], loading = true;
     const L = el('div', 'layer'), b = el('div', 'box wide', '<h3>New server</h3>'), body = el('div'); b.appendChild(body); L.appendChild(b);
     const loadVers = async () => { loading = true; f.version = ''; draw(); const r = await X('sksVersions', { type: f.type }); loading = false; vers = (r && r.versions) || []; f.version = vers[0] || ''; if (!r || !r.ok) toast((r && r.error) || 'Could not load versions. Check your internet.'); draw(); };
     function draw() {
@@ -108,6 +127,7 @@
       add('ver', row('Minecraft version', loading ? 'Loading\u2026' : (vers.length ? 'Newest is ' + vers[0] : 'Could not load the list'), esc(f.version || '\u2014'), () => { if (!vers.length) return; menu('Minecraft version', vers.slice(0, 40).map((v, i) => ({ label: v + (i === 0 ? ' (newest)' : ''), fn: () => { f.version = v; draw(); } }))); }));
       add('ram', cyc('Memory', 'About 1 GB per 5 players. This PC has ' + gb(totalMB) + '.', rams.map(g => [g, g + ' GB']), () => f.ram, v => { f.ram = v; }));
       add('port', row('Port', 'Players join on this. Change it if you run more than one server.', esc(f.port), () => osk({ title: 'Port (1024 to 65535)', value: String(f.port), submitLabel: 'Done', onDone: v => { const n = parseInt(v, 10); if (n >= 1024 && n <= 65535) f.port = n; else toast('Use a number from 1024 to 65535'); draw(); } })));
+      add('drive', row('Where to keep it', 'The world, plugins and backups go here. Pick another drive if this one is filling up.', esc(f.driveLabel), () => pickDrive(f.drive, d => { f.drive = d.path; f.driveLabel = d.label; draw(); })));
       add('gm', cyc('Game mode', '', [['survival', 'Survival'], ['creative', 'Creative'], ['adventure', 'Adventure']], () => f.gamemode, v => { f.gamemode = v; }));
       add('df', cyc('Difficulty', '', [['peaceful', 'Peaceful'], ['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']], () => f.difficulty, v => { f.difficulty = v; }));
       add('eula', toggle('I accept the Minecraft EULA', 'Required by Mojang to run a server: aka.ms/MinecraftEULA', f.eula, v => { f.eula = v; }));
@@ -115,7 +135,7 @@
       cancel.onclick = () => closeLayer(L);
       go.onclick = async () => {
         if (!f.eula) return toast('Accept the Minecraft EULA first'); if (!f.version) return toast('Pick a Minecraft version');
-        const r = await withProgress('Creating ' + f.name, null, () => X('sksCreate', { name: f.name, type: f.type, version: f.version, ram: f.ram * 1024, port: f.port, gamemode: f.gamemode, difficulty: f.difficulty, eula: true }));
+        const r = await withProgress('Creating ' + f.name, null, () => X('sksCreate', { name: f.name, type: f.type, version: f.version, ram: f.ram * 1024, port: f.port, gamemode: f.gamemode, difficulty: f.difficulty, eula: true, drive: f.drive }));
         if (!r || !r.ok) { say(r); return; } closeLayer(L); toast(r.warn || (f.name + ' is ready. Press Start.')); K.go('server', { id: r.id });
       };
       br.append(go, cancel); body.appendChild(br); const k = body.querySelector('[data-k="' + keep + '"]'); ensureFocus(L, k || body.querySelector('[data-k="name"]'));
@@ -125,7 +145,7 @@
 
   // ---------- import a server you already have ----------
   async function importFlow(totalMB) {
-    menu('Import a server', [{ label: 'From a folder on this PC', fn: () => go2('folder') }, { label: 'From a .zip file', fn: () => go2('zip') }, { label: 'Type or paste a path\u2026', fn: () => go2('path') }, { label: 'Back', fn: () => {} }]);
+    menu('Import a server', [{ label: 'From a folder on this PC', fn: () => go2('folder') }, { label: 'From a .zip file', fn: () => go2('zip') }, { label: 'Type or paste a path\u2026', fn: () => go2('path') }, { label: 'From a host (FTP or SFTP)\u2026', fn: () => hostFlow(totalMB) }, { label: 'Back', fn: () => {} }]);
     async function go2(kind) {
       let picked;
       if (kind === 'path') picked = await new Promise(res => osk({ title: 'Full path to the server folder or .zip', value: '', submitLabel: 'Look', onDone: v => res((v || '').trim().replace(/^"|"$/g, '')), onCancel: () => res('') }));
@@ -135,8 +155,56 @@
       if (!info || !info.ok) return say(info); try { review(info, totalMB); } catch (e) { toast('Could not show the import screen: ' + String((e && e.message) || e).slice(0, 100)); }
     }
   }
+
+  // ---------- import straight from a hosting panel (FTP, secure FTP or SFTP) ----------
+  async function hostFlow(totalMB) {
+    const h = { proto: 'sftp', host: '', port: '', user: '', pass: '', dir: '', lean: true, remember: true, id: '', name: '', drive: '', driveLabel: 'The normal place' };
+    const saved = await X('sksRemoteHosts'); let hosts = (saved && saved.hosts) || []; const canSave = !!(saved && saved.canSavePass);
+    const L = el('div', 'layer'), b = el('div', 'box wide'), body = el('div'); b.appendChild(body); L.appendChild(b);
+    const defPort = () => (h.proto === 'sftp' ? 22 : 21), dots = t => (t ? '\u2022'.repeat(Math.min(12, t.length)) : 'Not set');
+    function draw() {
+      if (!L.isConnected) return; const keep = K.current() && K.current().dataset.k; body.innerHTML = '<h3>Import from a host</h3><p class="sub">Type the FTP or SFTP details from your server host (usually on the panel\u2019s Settings or FTP page). SKBox downloads the whole server and sets it up. Most Minecraft panels use SFTP.</p>';
+      const add = (k, e) => { e.dataset.k = k; body.appendChild(e); return e; };
+      if (hosts.length) add('saved', row('Saved hosts', hosts.length + ' saved', '\u2192', () => menu('Saved hosts', hosts.map(x => ({ label: x.name + '  \u00B7  ' + x.host, fn: async () => { const r = await X('sksRemoteLoad', { id: x.id }); if (!r || !r.ok) return say(r); Object.assign(h, { proto: r.cfg.proto, host: r.cfg.host, port: r.cfg.port ? String(r.cfg.port) : '', user: r.cfg.user, pass: r.cfg.pass || '', dir: r.cfg.dir || '', id: x.id, name: x.name }); if (!r.cfg.pass) toast('Type the password again, it was not saved.'); draw(); } })).concat([{ label: 'Forget a saved host\u2026', fn: () => menu('Forget which host?', hosts.map(x => ({ label: x.name, fn: async () => { const r = await X('sksRemoteForget', { id: x.id }); hosts = (r && r.hosts) || []; if (h.id === x.id) h.id = ''; draw(); } })).concat([{ label: 'Back', fn: () => {} }])) }, { label: 'Back', fn: () => {} }]))));
+      add('proto', cyc('Type', h.proto === 'sftp' ? 'SFTP (secure, what most panels use)' : h.proto === 'ftps' ? 'FTP with encryption' : 'Plain FTP', [['sftp', 'SFTP'], ['ftp', 'FTP'], ['ftps', 'FTPS']], () => h.proto, v => { h.proto = v; draw(); }));
+      add('host', row('Host', 'The address, like mc.myhost.com', esc(h.host || 'Not set'), () => osk({ title: 'Host address', value: h.host, submitLabel: 'Done', onDone: v => { h.host = (v || '').trim().replace(/^[a-z]+:\/\//i, ''); draw(); } })));
+      add('port', row('Port', 'Leave it alone unless your host says otherwise (the usual one is ' + defPort() + ')', esc(h.port || String(defPort())), () => osk({ title: 'Port', value: h.port || String(defPort()), submitLabel: 'Done', onDone: v => { const n = parseInt(v, 10); h.port = n > 0 && n < 65536 ? String(n) : ''; draw(); } })));
+      add('user', row('User name', 'From the host\u2019s FTP or SFTP page', esc(h.user || 'Not set'), () => osk({ title: 'User name', value: h.user, submitLabel: 'Done', onDone: v => { h.user = (v || '').trim(); draw(); } })));
+      add('pass', row('Password', 'Typed on the screen keyboard. It is only sent to your host.', dots(h.pass), () => osk({ title: 'Password', secret: true, value: '', submitLabel: 'Done', onDone: v => { if (v != null) h.pass = v; draw(); } })));
+      add('dir', row('Folder on the host', h.dir ? 'SKBox opens here first' : 'You pick it on the next step', esc(h.dir || 'Pick next'), () => osk({ title: 'Folder on the host, like /server (or empty)', value: h.dir, submitLabel: 'Done', onDone: v => { h.dir = (v || '').trim(); draw(); } })));
+      add('drive', row('Where to keep it', 'The drive the server will be downloaded to', esc(h.driveLabel), () => pickDrive(h.drive, d => { h.drive = d.path; h.driveLabel = d.label; draw(); })));
+      add('lean', toggle('Skip logs and caches', 'Faster and smaller. The server makes them again. Turn it off to copy every single file.', h.lean, v => { h.lean = v; }));
+      add('rem', toggle('Remember this host', canSave ? 'Saves the details, and the password encrypted for your Windows account' : 'Saves the details but not the password (Windows cannot encrypt it here)', h.remember, v => { h.remember = v; }));
+      const br = el('div', 'btnrow'), go = nav(el('button', 'btn p', 'Connect and pick the folder')), cancel = nav(el('button', 'btn', 'Cancel')); go.dataset.k = 'go'; cancel.dataset.k = 'cancel'; cancel.onclick = () => closeLayer(L);
+      go.onclick = () => connectNow(); br.append(go, cancel); body.appendChild(br); const k = body.querySelector('[data-k="' + keep + '"]'); ensureFocus(L, k || body.querySelector('[data-k="host"]') || go);
+    }
+    const cfgOf = () => ({ proto: h.proto, host: h.host, port: h.port ? +h.port : undefined, user: h.user, pass: h.pass, dir: h.dir });
+    async function connectNow() {
+      if (!h.host.trim()) return toast('Type the host address first'); if (!h.user.trim() && h.proto === 'sftp') return toast('Type the user name first');
+      const stop = K.busy ? K.busy('Connecting to ' + h.host + '\u2026') : () => {}; let r; try { r = await X('sksRemoteBrowse', { cfg: cfgOf(), dir: h.dir }); } finally { stop(); }
+      if (!r || !r.ok) return say(r); if (h.remember) { const sv = await X('sksRemoteSave', { cfg: cfgOf(), name: h.name || h.host, id: h.id || undefined, remember: canSave }); if (sv && sv.ok) { hosts = sv.hosts || hosts; h.id = sv.id; } }
+      toast('Connected'); folders(r);
+    }
+    // browse the host's folders with the controller: A opens a folder, the first row downloads the current one
+    function folders(r) {
+      const items = [{ label: '\u2713 Use this folder' + (r.looksLikeServer ? ' (it looks like a Minecraft server)' : '') + '  \u2014  ' + r.path, fn: () => download(r.path) }];
+      if (r.path && r.path !== '/') items.push({ label: '\u2B06 Up one folder', fn: async () => { const up = r.path.replace(/\/+$/, '').replace(/\/[^/]*$/, '') || '/'; const x = await X('sksRemoteBrowse', { cfg: cfgOf(), dir: up }); if (!x || !x.ok) return say(x); folders(x); } });
+      r.items.filter(x => x.dir).forEach(x => items.push({ label: '\u{1F4C1} ' + x.name, fn: async () => { const to = (r.path === '/' ? '' : r.path.replace(/\/+$/, '')) + '/' + x.name; const y = await X('sksRemoteBrowse', { cfg: cfgOf(), dir: to }); if (!y || !y.ok) return say(y); folders(y); } }));
+      const nf = r.items.filter(x => !x.dir).length; if (!r.items.some(x => x.dir) && nf) items.push({ label: nf + ' file' + (nf === 1 ? '' : 's') + ' in this folder', fn: () => folders(r) });
+      items.push({ label: 'Cancel', fn: () => {} }); menu('Pick the server folder', items);
+    }
+    async function download(dir) {
+      const job = 'j' + Date.now().toString(36), pl = cancelProgress('Downloading from ' + h.host, () => X('sksRemoteCancel', { job }));
+      K.sksOnProg = m => { if (m && m.id === 'remote') pl.set(m.text, m.pct); }; let r;
+      try { r = await X('sksRemotePrepare', { cfg: cfgOf(), dir, drive: h.drive, job, lean: h.lean }); } catch (e) { r = { ok: false, error: 'The download failed: ' + String((e && e.message) || e).slice(0, 100) }; } finally { K.sksOnProg = null; pl.close(); }
+      if (!r || !r.ok) { if (r && r.cancelled) return toast('Download cancelled'); return say(r); }
+      closeLayer(L); if (r.failed && r.failed.length) toast(r.failed.length + ' file' + (r.failed.length === 1 ? '' : 's') + ' could not be downloaded. The server may still work.');
+      r.drive = h.drive; r.driveLabel = h.driveLabel; try { review(r, totalMB); } catch (e) { toast('Could not show the import screen: ' + String((e && e.message) || e).slice(0, 100)); }
+    }
+    openLayer(L, () => closeLayer(L)); draw();
+  }
   function review(info, totalMB) {
-    const rams = [1, 2, 3, 4, 6, 8, 12, 16].filter(g => g * 1024 <= totalMB * 0.75), f = { name: info.name, type: info.type, version: info.version, ram: Math.max(1, Math.round((info.ram || 2048) / 1024)), port: info.port || 25565, mode: info.kind === 'zip' ? 'move' : 'copy', eula: !!info.eula };
+    const rams = [1, 2, 3, 4, 6, 8, 12, 16].filter(g => g * 1024 <= totalMB * 0.75), f = { name: info.name, type: info.type, version: info.version, ram: Math.max(1, Math.round((info.ram || 2048) / 1024)), port: info.port || 25565, mode: info.kind === 'zip' ? 'move' : 'copy', eula: !!info.eula, drive: info.drive || '', driveLabel: info.driveLabel || 'The normal place' };
     if (!rams.includes(f.ram)) rams.push(f.ram), rams.sort((a, b) => a - b);
     const L = el('div', 'layer'), b = el('div', 'box wide'), body = el('div'); b.appendChild(body); L.appendChild(b); const typeName = { paper: 'Paper', purpur: 'Purpur', fabric: 'Fabric', vanilla: 'Vanilla', custom: 'Other (run as it is)' };
     const mb = n => n > 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1048576)) + ' MB';
@@ -150,11 +218,12 @@
       add('ram', cyc('Memory', 'About 1 GB per 5 players. This PC has ' + gb(totalMB) + '.', rams.map(g => [g, g + ' GB']), () => f.ram, v => { f.ram = v; }));
       add('port', row('Port', 'It must differ from your other servers', esc(f.port), () => osk({ title: 'Port (1024 to 65535)', value: String(f.port), submitLabel: 'Done', onDone: v => { const n = parseInt(v, 10); if (n >= 1024 && n <= 65535) f.port = n; else toast('Use a number from 1024 to 65535'); draw(); } })));
       if (info.kind === 'folder') add('mode', cyc('How', 'Copying keeps your original folder safe', [['copy', 'Copy into SKBox'], ['inplace', 'Use it where it is']], () => f.mode, v => { f.mode = v; }));
-      else body.appendChild(el('p', 'sub', 'The files from the zip are moved into SKBox.'));
+      else body.appendChild(el('p', 'sub', info.from === 'host' ? 'The files from your host are moved into SKBox.' : 'The files from the zip are moved into SKBox.'));
+      if (!(info.kind === 'folder' && f.mode === 'inplace')) add('drive', row('Where to keep it', info.from === 'host' && info.driveLabel ? 'Already downloaded there. Pick another drive to move it.' : 'Pick the drive this server will live on', esc(f.driveLabel), () => pickDrive(f.drive, d => { f.drive = d.path; f.driveLabel = d.label; draw(); })));
       if (!info.eula) add('eula', toggle('I accept the Minecraft EULA', 'Required by Mojang to run a server: aka.ms/MinecraftEULA', f.eula, v => { f.eula = v; }));
       const br = el('div', 'btnrow'), go = nav(el('button', 'btn p', 'Import')), cancel = nav(el('button', 'btn', 'Cancel')); go.dataset.k = 'go'; cancel.dataset.k = 'cancel'; if (info.problems.length) go.disabled = true;
       cancel.onclick = () => { X('sksImportCancel', { token: info.token }); closeLayer(L); };
-      go.onclick = async () => { if (!info.eula && !f.eula) return toast('Accept the Minecraft EULA first'); if (!f.version) return toast('Choose the Minecraft version first'); const r = await withProgress('Importing ' + f.name, null, () => X('sksImportCommit', { token: info.token, name: f.name, type: f.type, version: f.version, ram: f.ram * 1024, port: f.port, mode: f.mode, eula: !!(info.eula || f.eula) })); if (!r || !r.ok) return say(r); closeLayer(L); toast(r.warn || (f.name + ' is imported. Press Start.')); K.go('server', { id: r.id }); };
+      go.onclick = async () => { if (!info.eula && !f.eula) return toast('Accept the Minecraft EULA first'); if (!f.version) return toast('Choose the Minecraft version first'); const r = await withProgress('Importing ' + f.name, null, () => X('sksImportCommit', { token: info.token, name: f.name, type: f.type, version: f.version, ram: f.ram * 1024, port: f.port, mode: f.mode, drive: f.drive, eula: !!(info.eula || f.eula) })); if (!r || !r.ok) return say(r); closeLayer(L); toast(r.warn || (f.name + ' is imported. Press Start.')); K.go('server', { id: r.id }); };
       br.append(go, cancel); body.appendChild(br); const k = body.querySelector('[data-k="' + keep + '"]'); ensureFocus(L, k || body.querySelector('[data-k="name"]') || go);
     }
     openLayer(L, () => { X('sksImportCancel', { token: info.token }); closeLayer(L); }); draw();
@@ -410,6 +479,7 @@
         add(toggle('Tell me when it is ready', 'A Windows notification when the server finishes starting', s.notifyReady !== false, v => X('sksSet', { id, notifyReady: v })));
         add(toggle('Tell me when someone joins', 'A Windows notification for each player who joins', !!s.notifyJoin, v => X('sksSet', { id, notifyJoin: v })));
         add(toggle('Hide addresses', 'Hide IP addresses and tunnel addresses on screen and in the console. Good for streaming.', hideOn(), v => { S.settings.hideAddresses = v; U.saveSettings(); }));
+        add(row('Move to another drive', (s.drive ? 'Now on ' + s.drive + '. ' : '') + 'Copies the world, plugins and backups to another drive, checks them, then removes the old copy' + (s.inPlace ? ' (your original folder is left alone)' : ''), '\u21C4', () => { if (busyNow()) return toast('Stop the server first'); pickDrive('', async d => { if (!d.path && !s.own && !s.path) return toast('It already lives in the normal place'); const go = async () => { const r = await withProgress('Moving ' + s.name, id, () => X('sksMoveServer', { id, drive: d.path })); if (!r || !r.ok) return say(r); toast(r.leftover ? 'Moved. The old folder could not be fully removed.' : 'Moved to ' + (r.drive || 'the new place')); K.go('server', { id, cat: 'options' }); }; confirm('Move ' + s.name + '?', 'To: ' + d.label + '. This can take a while for a big world. Nothing changes if anything goes wrong.', go); }); }));
         add(row('Duplicate this server', 'Copies the world, plugins and settings to a new server on its own port', '\u29C9', async () => { if (busyNow()) return toast('Stop the server first'); toast('Copying\u2026'); const x = await X('sksDuplicate', { id }); if (!x.ok) say(x); else { toast('Copied as ' + x.server.name); K.go('server', { id: x.id, cat: 'overview' }); } }));
         add(row('Server icon', s.icon ? 'A picture players see in the Minecraft server list. Tap to change or remove it.' : 'A picture players see in the Minecraft server list', s.icon ? 'Change' : 'Choose', () => menu('Server icon', [{ label: 'Choose a picture\u2026', fn: async () => { const f = await sk.pickFile('image'); if (!f) return; const r = await X('sksIcon', { id, file: f }); if (!r.ok) say(r); else { toast('Icon saved. Players see it after the server restarts.'); K.go('server', { id, cat: 'options' }); } } }, ...(s.icon ? [{ label: 'Remove the icon', fn: async () => { await X('sksIcon', { id, clear: true }); K.go('server', { id, cat: 'options' }); } }] : []), { label: 'Back', fn: () => {} }])));
         add(row('Restart every day at', 'The server warns players 5 and 1 minutes ahead', esc(s.restartAt || 'Off'), () => menu('Daily restart', [['', 'Off'], ['03:00', '3:00 AM'], ['04:00', '4:00 AM'], ['05:00', '5:00 AM'], ['06:00', '6:00 AM']].map(([v, l]) => ({ label: l + (v === (s.restartAt || '') ? '  \u2713' : ''), fn: async () => { await X('sksSet', { id, restartAt: v }); K.go('server', { id, cat: 'options' }); } })).concat([{ label: 'Pick a time\u2026', fn: () => osk({ title: 'Time like 04:30', value: s.restartAt || '', submitLabel: 'Save', onDone: async v => { await X('sksSet', { id, restartAt: (v || '').trim() }); K.go('server', { id, cat: 'options' }); } }) }, { label: 'Back', fn: () => {} }]))));

@@ -49,9 +49,9 @@
   function move(dir) {
     const r = root(), l = navs(r); if (!l.length) return;
     if (!cur || !l.includes(cur)) { K.ensureFocus(r); return; }
-    const a = cur.getBoundingClientRect(), cx = a.left + a.width / 2, cy = a.top + a.height / 2; let best = null, bs = 1e12;
+    const a = cur.getBoundingClientRect(), cx = a.left + a.width / 2, cy = a.top + a.height / 2; let best = null, bs = 1e12; const grp = (dir === 'up' || dir === 'down') ? cur.closest('[data-ngroup]') : null;   // up/down stay inside a sidebar or a content area; left/right cross between them
     for (const e of l) {
-      if (e === cur) continue;
+      if (e === cur) continue; if (grp && !grp.contains(e)) continue;
       const q = e.getBoundingClientRect(), dx = q.left + q.width / 2 - cx, dy = q.top + q.height / 2 - cy;
       let ok, p, s;
       if (dir === 'left') { ok = dx < -4; p = -dx; s = Math.abs(dy); } else if (dir === 'right') { ok = dx > 4; p = dx; s = Math.abs(dy); }
@@ -173,6 +173,14 @@
   // ---- every controller belongs to one player ----
   K.pads = () => (navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : []);
   K.twoPlayers = () => !!(S.players && S.players[1]);
+  // ---- controller batteries (a small pill of bars next to a player, refreshed whenever the helper reports) ----
+  const BATN = ['Empty', 'Low', 'Medium', 'Full'];
+  K.batNames = BATN;
+  K.batFor = player => { try { const pads = K.pads(), idx = K.padIndexOf(player), ord = pads.findIndex(p => p.index === idx); return (S.bat || {})[ord >= 0 ? ord : player] || null; } catch (_) { return null; } };
+  K.batOrd = ord => (S.bat || {})[ord] || null;
+  K.batHtml = b => { if (!b || b.type === 0 || b.type === 255) return ''; if (b.type === 1) return '<span class="bat wired" title="Plugged in">\u26A1</span>'; const l = Math.max(0, Math.min(3, b.level | 0)); return '<span class="bat l' + l + '" title="Battery: ' + BATN[l] + '"><i></i><i></i><i></i></span>'; };
+  K.batRefresh = () => { try { document.querySelectorAll('.batslot').forEach(e => { e.innerHTML = K.batHtml(K.batFor(+e.dataset.p || 0)); }); } catch (_) {} };
+  try { if (window.sk && window.sk.on) window.sk.on('battery', (slot, type, level) => { (S.bat = S.bat || {})[slot] = { type, level }; K.batRefresh(); }); } catch (_) {}
   // gamepad index -> 0 (Player 1) | 1 (Player 2) | null (a third controller)
   K.owners = () => {
     const pads = K.pads(), out = {}; if (!K.twoPlayers()) { pads.forEach(p => { out[p.index] = 0; }); return out; }
@@ -248,7 +256,7 @@
   // Controller input that arrives from the native helper (works without window focus, e.g. over a fullscreen game)
   K.padFromHelper = false;
   K.padIn = (slot, a) => padEvent('helper', a, slot);
-  window.addEventListener('gamepadconnected', e => K.toast('Controller connected: ' + (e.gamepad.id || '').split('(')[0].trim().slice(0, 40)));
+  window.addEventListener('gamepadconnected', e => { K.toast('Controller connected: ' + (e.gamepad.id || '').split('(')[0].trim().slice(0, 40) + (K.pads().length >= 2 && K.isMainWindow ? '  \u00B7  press L + R together on a controller to set up players' : '')); K.batRefresh(); });
   window.addEventListener('gamepaddisconnected', () => K.toast('Controller disconnected'));
   K.startPads = () => requestAnimationFrame(poll);
   try { K.isMainWindow = !/overlay|backdrop/.test(location.pathname); if (window.sk && window.sk.on) window.sk.on('input-lock', v => { K.inputLock = !!v; }); } catch (_) {}

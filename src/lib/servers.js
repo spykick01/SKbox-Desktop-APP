@@ -199,7 +199,7 @@ function create(ctx) {
   const portFree = port => new Promise(res => { const s = net.createServer(); s.once('error', () => res(false)); s.once('listening', () => s.close(() => res(true))); s.listen(port, '0.0.0.0'); });
   const lanIps = () => { const o = []; const n = os.networkInterfaces(); Object.keys(n).forEach(k => (n[k] || []).forEach(a => { if (a.family === 'IPv4' && !a.internal && !/^169\.254\./.test(a.address)) o.push(a.address); })); return o; };
   const iconOf = s => { try { const f = path.join(dirOf(s), 'server-icon.png'); return fs.existsSync(f) ? f : ''; } catch { return ''; } };
-  const view = s => { const r = rt(s.id); return Object.assign({}, s, { icon: iconOf(s), inPlace: !!s.path, missing: !fs.existsSync(dirOf(s)),  state: r.state, players: Array.from(r.players), startedAt: r.startedAt || 0, tps: r.tps != null && r.proc ? r.tps : null, maxPlayers: r.maxPlayers || 0, stats: r.stats ? { cpu: r.stats.cpu, mem: r.stats.mem } : null, error: r.err || '', progress: r.prog || null, pendingCount: Object.keys(s.pending || {}).length, typeName: typeOf(s).name, pluginDir: typeOf(s).dir, canPlugins: !!typeOf(s).dir, mc: s.version }); };
+  const view = s => { const r = rt(s.id); return Object.assign({}, s, { icon: iconOf(s), inPlace: !!s.path && !s.own, own: !!s.own, drive: driveOf(dirOf(s)), missing: !fs.existsSync(dirOf(s)),  state: r.state, players: Array.from(r.players), startedAt: r.startedAt || 0, tps: r.tps != null && r.proc ? r.tps : null, maxPlayers: r.maxPlayers || 0, stats: r.stats ? { cpu: r.stats.cpu, mem: r.stats.mem } : null, error: r.err || '', progress: r.prog || null, pendingCount: Object.keys(s.pending || {}).length, typeName: typeOf(s).name, pluginDir: typeOf(s).dir, canPlugins: !!typeOf(s).dir, mc: s.version }); };
   const list = () => ({ ok: true, root, base, list: read().map(view), ips: lanIps(), totalMB: Math.round(os.totalmem() / 1048576), freeMB: Math.round(os.freemem() / 1048576) });
   const emit = id => { const s = find(id); if (s) { const v = view(s); send('sks:state', v); if (ctx.onState) { try { ctx.onState(v); } catch (_) {} } } };
   const note = (title, body) => { try { ctx.notify && ctx.notify(title, body); } catch (_) {} };
@@ -212,6 +212,7 @@ function create(ctx) {
     const ram = Math.max(512, Math.min(65536, Math.round(+a.ram || 2048))), port = Math.round(+a.port || 25565); if (!(port >= 1024 && port <= 65535)) return { ok: false, error: 'Use a port between 1024 and 65535.' };
     if (read().some(s => s.port === port)) return { ok: false, error: 'Another of your servers already uses port ' + port + '. Pick a different one.' };
     const id = 's_' + now().toString(36) + Math.random().toString(36).slice(2, 5), folder = slug(name) + '-' + id.slice(-4), s = { id, name, type, version: v, build: '', ram, port, folder, java: javaFor(v), created: now(), autoStart: false, autoRestart: true, jvm: '', motd: String(a.motd || '').slice(0, 80) };
+    { const place = placeFor(a.drive, folder, 1.5 * 1073741824); if (place && place.error) return { ok: false, error: place.error }; if (place && place.dir) { s.path = place.dir; s.own = true; } }
     const dir = dirOf(s); const R = rt(id); let javaWarn = ''; R.state = 'installing'; write(read().concat([s])); emit(id);
     try {
       progress(id, 'jar', 0, 'Finding ' + TYPES[type].name + ' ' + v + '\u2026'); const j = await resolveJar(type, v); s.build = j.build || '';
@@ -318,7 +319,7 @@ function create(ctx) {
   }
   async function deleteServer(id) {
     const s = find(id); if (!s) return { ok: true }; if (rt(id).proc) return { ok: false, error: 'Stop the server first.' };
-    if (s.path) { write(read().filter(x => x.id !== id)); delete runtime[id]; send('sks:state', { id, removed: true }); if (ctx.onState) { try { ctx.onState({ id, removed: true }); } catch (_) {} } return { ok: true, kept: s.path }; }   // an imported server that stays where it was is only forgotten, its files are never deleted
+    if (s.path && !s.own) { write(read().filter(x => x.id !== id)); delete runtime[id]; send('sks:state', { id, removed: true }); if (ctx.onState) { try { ctx.onState({ id, removed: true }); } catch (_) {} } return { ok: true, kept: s.path }; }   // an imported server that stays where it was is only forgotten, its files are never deleted
     try { fs.rmSync(dirOf(s), { recursive: true, force: true }); } catch (e) { return { ok: false, error: 'Windows would not delete the folder. Close anything using it.' }; }
     write(read().filter(x => x.id !== id)); delete runtime[id]; send('sks:state', { id, removed: true }); if (ctx.onState) { try { ctx.onState({ id, removed: true }); } catch (_) {} } return { ok: true };
   }
@@ -337,14 +338,15 @@ function create(ctx) {
   async function duplicate(id) {
     const s = find(id); if (!s) return { ok: false, error: 'That server is gone.' }; if (['starting', 'running', 'stopping', 'installing'].includes(stateOf(id))) return { ok: false, error: 'Stop the server first so its files are not changing.' };
     const nid = 's_' + now().toString(36) + Math.random().toString(36).slice(2, 5), name = (s.name + ' copy').slice(0, 40), folder = slug(name) + '-' + nid.slice(-4); let port = s.port + 1; const used = new Set(read().map(x => x.port)); while (used.has(port) && port < 65535) port++;
-    try { fs.cpSync(dirOf(s), path.join(root, folder), { recursive: true, filter: src => !/[\\/](logs|crash-reports)([\\/]|$)/.test(src) }); } catch (e) { try { fs.rmSync(path.join(root, folder), { recursive: true, force: true }); } catch (_) {} return { ok: false, error: 'Could not copy the files: ' + String((e && e.message) || e).slice(0, 100) }; }
-    const c = Object.assign({}, s, { id: nid, name, folder, port, created: now(), autoStart: false, playit: false }); write(read().concat([c]));
-    try { const f = path.join(root, folder, 'server.properties'); fs.writeFileSync(f, setProps(fs.readFileSync(f, 'utf8'), { 'server-port': port })); } catch (_) {}
+    const dupDir = s.own && s.path ? path.join(path.dirname(s.path), folder) : path.join(root, folder);
+    try { fs.cpSync(dirOf(s), dupDir, { recursive: true, filter: src => !/[\\/](logs|crash-reports)([\\/]|$)/.test(src) }); } catch (e) { try { fs.rmSync(dupDir, { recursive: true, force: true }); } catch (_) {} return { ok: false, error: 'Could not copy the files: ' + String((e && e.message) || e).slice(0, 100) }; }
+    const c = Object.assign({}, s, { id: nid, name, folder, port, created: now(), autoStart: false, playit: false }); delete c.path; delete c.own; if (s.own && s.path) { c.path = dupDir; c.own = true; } write(read().concat([c]));
+    try { const f = path.join(dupDir, 'server.properties'); fs.writeFileSync(f, setProps(fs.readFileSync(f, 'utf8'), { 'server-port': port })); } catch (_) {}
     emit(nid); return { ok: true, id: nid, server: view(find(nid)) };
   }
 
   // ---------- backups ----------
-  const bdir = id => path.join(backupRoot, id);
+  const bdir = id => { const s = find(id); return s && s.own && s.path ? path.join(path.dirname(path.dirname(s.path)), 'server-backups', id) : path.join(backupRoot, id); };   // a server placed on another drive keeps its backups on that drive too
   const worlds = s => { const name = (getProps(s.id).props || {})['level-name'] || 'world'; return [name, name + '_nether', name + '_the_end'].filter(n => fs.existsSync(path.join(dirOf(s), n))); };
   const stamp = () => { const d = new Date(now()), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()); };
   async function backup(id) {
@@ -504,7 +506,7 @@ function create(ctx) {
     noLinks(stage); return { kind: 'zip', dir: raw ? stage : resolveRoot(stage), stage };
   }
   async function importPrepare(a) {
-    const token = crypto.randomBytes(6).toString('hex'); try { const st = await stageFrom(String((a && a.path) || ''), token); const info = inspectDir(st.dir); imports.set(token, Object.assign({ info }, st)); return Object.assign({ ok: true, token, kind: st.kind }, publicInfo(info)); }
+    const token = crypto.randomBytes(6).toString('hex'); try { const st = await stageFrom(String((a && a.path) || ''), token); const info = inspectDir(st.dir); imports.set(token, Object.assign({ info }, st, { stageRoot: st.stage ? path.dirname(st.stage) : '' })); return Object.assign({ ok: true, token, kind: st.kind }, publicInfo(info)); }
     catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 160) }; }
   }
   function importCancel(token) { const im = imports.get(token); if (im && im.stage) try { fs.rmSync(im.stage, { recursive: true, force: true }); } catch {} imports.delete(token); return { ok: true }; }
@@ -516,19 +518,21 @@ function create(ctx) {
     if (!info.eula && !a.eula) return { ok: false, error: 'You have to accept the Minecraft EULA to run a server.' };
     const ram = Math.max(512, Math.min(65536, Math.round(+a.ram || info.ram || 2048))), port = Math.round(+a.port || info.port || 25565); if (!(port >= 1024 && port <= 65535)) return { ok: false, error: 'Use a port between 1024 and 65535.' }; if (read().some(x => x.port === port)) return { ok: false, error: 'Another of your servers already uses port ' + port + '. Pick a different one.' };
     const modeWanted = im.kind === 'zip' ? 'move' : (['copy', 'inplace'].includes(a.mode) ? a.mode : 'copy');
-    if (modeWanted !== 'inplace' && info.sizeBytes) { const fr = freeOf(root); if (fr != null && info.sizeBytes * 1.05 > fr) return { ok: false, error: 'Not enough room on ' + driveOf(root) + ' for this server (needs ' + gbText(info.sizeBytes) + ', only ' + gbText(fr) + ' free). Change where SKBox keeps servers (SKServers > Storage), or choose "Use it where it is".' }; }
-    const mode = modeWanted; const id = 's_' + now().toString(36) + Math.random().toString(36).slice(2, 5), folder = slug(name) + '-' + id.slice(-4), target = path.join(root, folder);
+    let fromBase = null; if (modeWanted !== 'inplace') { fromBase = placeBase(a.drive); if (fromBase && fromBase.error) return { ok: false, error: fromBase.error }; }
+    const tgtRoot = fromBase ? path.join(fromBase, 'servers') : root;
+    if (modeWanted !== 'inplace' && info.sizeBytes && !(im.kind === 'zip' && im.stageRoot === tgtRoot)) { const fr = freeOf(tgtRoot); if (fr != null && info.sizeBytes * 1.05 > fr) return { ok: false, error: 'Not enough room on ' + driveOf(tgtRoot) + ' for this server (needs ' + gbText(info.sizeBytes) + ', only ' + gbText(fr) + ' free). Change where SKBox keeps servers (SKServers > Storage), or choose "Use it where it is".' }; }
+    const mode = modeWanted; const id = 's_' + now().toString(36) + Math.random().toString(36).slice(2, 5), folder = slug(name) + '-' + id.slice(-4), target = path.join(tgtRoot, folder);
     try {
-      fs.mkdirSync(root, { recursive: true });
+      fs.mkdirSync(tgtRoot, { recursive: true });
       if (mode === 'copy') { await fs.promises.cp(im.dir, target, { recursive: true, filter: src => !/[\\/](session\.lock)$/.test(src) }); }
-      else if (mode === 'move') { fs.renameSync(im.dir, target); if (im.stage) try { fs.rmSync(im.stage, { recursive: true, force: true }); } catch {} }
+      else if (mode === 'move') { await moveDir(im.dir, target); if (im.stage) try { fs.rmSync(im.stage, { recursive: true, force: true }); } catch {} }
       const dir = mode === 'inplace' ? im.dir : target; try { fs.writeFileSync(path.join(dir, 'eula.txt'), '#By changing the setting below to TRUE you are indicating your agreement to the Minecraft EULA (https://aka.ms/MinecraftEULA).\neula=true\n'); } catch {}
       const pf = path.join(dir, 'server.properties'); let t = ''; try { t = fs.readFileSync(pf, 'utf8'); } catch {} fs.writeFileSync(pf, setProps(t, { 'server-port': port }));
       const dt = type === 'custom' ? '' : TYPES[type].dir; if (dt) fs.mkdirSync(path.join(dir, dt), { recursive: true });
-      const rec = { id, name, type, version, build: '', ram, port, folder, java: javaFor(version), jar: info.jar, created: now(), autoStart: false, autoRestart: true, jvm: '', motd: '', imported: true }; if (type === 'custom') rec.plugDir = info.plugDir || ''; if (mode === 'inplace') rec.path = im.dir; write(read().concat([rec])); imports.delete(String(a.token));
+      const rec = { id, name, type, version, build: '', ram, port, folder, java: javaFor(version), jar: info.jar, created: now(), autoStart: false, autoRestart: true, jvm: '', motd: '', imported: true }; if (type === 'custom') rec.plugDir = info.plugDir || ''; if (mode === 'inplace') rec.path = im.dir; else if (fromBase) { rec.path = target; rec.own = true; } write(read().concat([rec])); imports.delete(String(a.token));
       let warn = ''; try { await ensureJava(rec.java, id); } catch (e) { warn = 'Java could not be downloaded yet (' + String((e && e.message) || e).slice(0, 80) + '). SKBox will try again when you start the server.'; }
       emit(id); return { ok: true, id, server: view(find(id)), warn, mode };
-    } catch (e) { if (mode === 'copy') try { fs.rmSync(target, { recursive: true, force: true }); } catch {} return { ok: false, error: friendlyErr(e, root, 'The import did not finish') }; }
+    } catch (e) { if (mode === 'copy' || (mode === 'move' && fs.existsSync(im.dir))) try { fs.rmSync(target, { recursive: true, force: true }); } catch {} return { ok: false, error: friendlyErr(e, tgtRoot, 'The import did not finish') }; }
   }
   // put a world (folder or zip) into an existing server; the old world is moved aside, never deleted
   async function worldImport(a) {
@@ -768,6 +772,81 @@ function create(ctx) {
   }
   const emitAll = () => { try { read().forEach(s => emit(s.id)); } catch {} };
 
+  // ---------- choosing a drive for one server, importing from a host (FTP / SFTP), moving a server ----------
+  const inside2 = (p, q) => { const r = path.relative(p, q); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+  // a drive like "D:" or a folder -> SKBox's own folder there. null = the normal place. { error } = cannot use it.
+  function placeBase(drive) {
+    drive = String(drive || '').trim().replace(/^"|"$/g, ''); if (!drive || drive === 'default') return null;
+    if (/^[a-z]:$/i.test(drive)) drive += '\\';
+    if (!path.isAbsolute(drive)) return { error: 'Pick a drive or a folder, like D:\\.' };
+    let to = path.resolve(drive); if (!/skbox/i.test(path.basename(to))) to = path.join(to, 'SKBox');
+    if (path.resolve(to) === path.resolve(base)) return null;
+    try { fs.mkdirSync(to, { recursive: true }); fs.accessSync(to, fs.constants.W_OK); } catch (e) { return { error: friendlyErr(e, to, 'SKBox cannot use that drive or folder') }; }
+    return to;
+  }
+  function placeFor(drive, folder, needBytes) {
+    const b = placeBase(drive); if (!b) return null; if (b.error) return b;
+    const fr = freeOf(b); if (needBytes && fr != null && fr < needBytes) return { error: 'Not enough room on ' + driveOf(b) + ' (' + gbText(fr) + ' free). Pick another drive.' };
+    return { dir: path.join(b, 'servers', folder) };
+  }
+  async function moveDir(src, dst) {   // rename when it is the same drive, copy and remove when it is not
+    try { fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.renameSync(src, dst); return; } catch (e) { if (!e || !['EXDEV', 'EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; }
+    await copyTree(src, dst); try { fs.rmSync(src, { recursive: true, force: true }); } catch {}
+  }
+  function drivesInfo() {
+    const out = [], seen = new Set(), add = (p, label) => { try { const st = fs.statfsSync(p), total = Number(st.blocks) * Number(st.bsize), free = Number(st.bavail) * Number(st.bsize); if (total > 0 && !seen.has(driveOf(p))) { seen.add(driveOf(p)); out.push({ path: p, label, totalBytes: total, freeBytes: free, current: driveOf(p) === driveOf(base) }); } } catch {} };
+    if (process.platform === 'win32') 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').forEach(L => add(L + ':\\', L + ':'));
+    else { add(os.homedir(), 'Home'); try { fs.readdirSync('/mnt').slice(0, 8).forEach(n => add(path.join('/mnt', n), n)); } catch {} }
+    return { ok: true, drives: out, base, current: driveOf(base) };
+  }
+  async function moveServer(a) {
+    a = a || {}; const s = find(String(a.id || '')); if (!s) return { ok: false, error: 'That server is gone.' };
+    if (['starting', 'running', 'stopping', 'installing'].includes(stateOf(s.id))) return { ok: false, error: 'Stop the server first.' }; if (movingBase) return { ok: false, error: 'SKBox is busy moving files. Try again in a moment.' };
+    const src = dirOf(s); if (!fs.existsSync(src)) return { ok: false, error: 'The server folder is missing, so there is nothing to move.' };
+    const toBase = placeBase(a.drive); if (toBase && toBase.error) return { ok: false, error: toBase.error };
+    const toRoot = toBase ? path.join(toBase, 'servers') : root, folder = s.folder || (slug(s.name) + '-' + s.id.slice(-4)), dst = path.join(toRoot, folder);
+    if (path.resolve(dst) === path.resolve(src)) return { ok: false, error: 'It already lives there.' }; if (inside2(src, dst) || inside2(dst, src)) return { ok: false, error: 'Pick a place that is not inside the current folder.' };
+    try { if (fs.existsSync(dst) && fs.readdirSync(dst).length) return { ok: false, error: 'There is already a folder with files in it at ' + dst + '.' }; } catch {}
+    const keepOld = !!(s.path && !s.own);   // a server that stays where the person had it: copy only, never delete their original
+    movingBase = true; const oldBackups = bdir(s.id);
+    try {
+      const t = await treeStats(src), fr = freeOf(toRoot); if (fr != null && t.bytes * 1.05 > fr) return { ok: false, error: 'Not enough room on ' + driveOf(toRoot) + ': needs ' + gbText(t.bytes) + ', only ' + gbText(fr) + ' free.' };
+      fs.mkdirSync(toRoot, { recursive: true }); let done = 0, last = -1; const tick = n => { done += n; const pct = t.bytes ? Math.min(99, Math.round(done / t.bytes * 100)) : 99; if (pct !== last) { last = pct; progress(s.id, 'copy', pct, 'Moving ' + s.name + ' to ' + driveOf(toRoot) + ' \u00B7 ' + gbText(done) + ' of ' + gbText(t.bytes)); } };
+      try { await copyTree(src, dst, tick); const g = await treeStats(dst); if (g.files < t.files || g.bytes < t.bytes * 0.999 - 1048576) throw Object.assign(new Error('The copy did not match the original. Nothing was changed.'), { code: 'VERIFY' }); }
+      catch (e) { try { fs.rmSync(dst, { recursive: true, force: true }); } catch {} return { ok: false, error: e && e.code === 'VERIFY' ? e.message : friendlyErr(e, toRoot, 'The move did not finish. Nothing was changed') }; }
+      update(s.id, x => { if (toBase) { x.path = dst; x.own = true; } else { delete x.path; delete x.own; x.folder = folder; } delete x.imported_inplace; }); sideCache = {}; mirror(read());
+      let leftover = false; if (!keepOld) { try { fs.rmSync(src, { recursive: true, force: true }); } catch {} leftover = fs.existsSync(src); }
+      const nb = bdir(s.id); if (path.resolve(nb) !== path.resolve(oldBackups) && fs.existsSync(oldBackups)) { try { await copyTree(oldBackups, nb); fs.rmSync(oldBackups, { recursive: true, force: true }); } catch {} }
+      progress(s.id, 'done', 100, 'Moved'); emit(s.id); return { ok: true, dir: dst, drive: driveOf(dst), leftover, kept: keepOld ? src : '' };
+    } finally { movingBase = false; }
+  }
+  // saved hosts: everything but the password is stored as plain text; the password only when Windows can encrypt it for this user
+  const hostsRead = () => { const a = ctx.store.read('sksRemoteHosts', []); return Array.isArray(a) ? a : []; };
+  const cleanCfg = c => { c = c || {}; return { proto: ['ftp', 'ftps', 'sftp'].includes(c.proto) ? c.proto : 'ftp', host: String(c.host || '').slice(0, 200), port: Math.round(+c.port || 0) || undefined, user: String(c.user || '').slice(0, 120), pass: String(c.pass || '').slice(0, 300), dir: String(c.dir || '').slice(0, 400) }; };
+  function hostsList() { return { ok: true, hosts: hostsRead().map(h => ({ id: h.id, name: h.name, proto: h.proto, host: h.host, port: h.port, user: h.user, dir: h.dir, hasPass: !!h.pw })), canSavePass: !!(ctx.encrypt && ctx.encrypt('x')) }; }
+  function hostSave(a) {
+    const c = cleanCfg(a && a.cfg); if (!c.host) return { ok: false, error: 'Type the host address first.' }; const all = hostsRead(); const id = (a && a.id) || ('h_' + Math.random().toString(36).slice(2, 8));
+    const old = all.find(x => x.id === id), rec = { id, name: String((a && a.name) || c.host).slice(0, 40), proto: c.proto, host: c.host, port: c.port, user: c.user, dir: c.dir, pw: old ? old.pw : '' };
+    if (a && a.remember === false) rec.pw = ''; else if (c.pass && ctx.encrypt) { const e = ctx.encrypt(c.pass); if (e) rec.pw = e; }
+    ctx.store.write('sksRemoteHosts', old ? all.map(x => (x.id === id ? rec : x)) : all.concat([rec]).slice(-12)); return Object.assign(hostsList(), { id });
+  }
+  function hostLoad(id) { const h = hostsRead().find(x => x.id === id); if (!h) return { ok: false, error: 'That saved host is gone.' }; let pass = ''; if (h.pw && ctx.decrypt) { try { pass = ctx.decrypt(h.pw) || ''; } catch {} } return { ok: true, cfg: { proto: h.proto, host: h.host, port: h.port, user: h.user, pass, dir: h.dir }, name: h.name }; }
+  function hostForget(id) { ctx.store.write('sksRemoteHosts', hostsRead().filter(x => x.id !== id)); return hostsList(); }
+  const remoteJobs = new Map();
+  async function remotePrepare(a) {
+    a = a || {}; const cfg = cleanCfg(a.cfg), token = crypto.randomBytes(6).toString('hex'), jobId = String(a.job || token).slice(0, 40);
+    const toBase = placeBase(a.drive); if (toBase && toBase.error) return { ok: false, error: toBase.error };
+    const stageRoot = toBase ? path.join(toBase, 'servers') : root, key = crypto.createHash('sha1').update([cfg.proto, cfg.host, cfg.port || '', cfg.user, a.dir || cfg.dir || ''].join('|')).digest('hex').slice(0, 10), stage = path.join(stageRoot, '_import-host-' + key);
+    fs.mkdirSync(stageRoot, { recursive: true }); const tok = {}; remoteJobs.set(jobId, tok);
+    const fmt = n => gbText(n), prog = p => send('sks:progress', { id: 'remote', stage: p.stage, pct: p.stage === 'copy' && p.bytes ? Math.min(99, Math.round(p.doneBytes / p.bytes * 100)) : 0, text: p.stage === 'scan' ? p.text : p.text + ' \u00B7 ' + fmt(p.doneBytes || 0) + ' of ' + fmt(p.bytes || 0) + (p.rate > 0 ? ' \u00B7 ' + fmt(p.rate) + '/s' : '') + (p.eta > 3 ? ' \u00B7 about ' + (p.eta > 90 ? Math.round(p.eta / 60) + ' min' : Math.round(p.eta) + ' s') + ' left' : '') });
+    let r; try { r = await require('./ftpclient').pull(cfg, a.dir || cfg.dir || '', stage, { lean: a.lean !== false, freeBytes: freeOf(stageRoot), token: tok, onProgress: prog }); } finally { remoteJobs.delete(jobId); }
+    if (!r.ok) { if (r.cancelled) { try { fs.rmSync(stage, { recursive: true, force: true }); } catch {} } return { ok: false, cancelled: !!r.cancelled, error: r.error + (r.cancelled ? '' : ' What was downloaded is kept, so trying again carries on.') }; }
+    try { noLinks(stage); const info = inspectDir(resolveRoot(stage)); imports.set(token, Object.assign({ info }, { kind: 'zip', dir: info.dir, stage, stageRoot })); return Object.assign({ ok: true, token, kind: 'zip', from: 'host', files: r.files, failed: r.failed, skipped: r.skipped }, publicInfo(info)); }
+    catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 160) }; }
+  }
+  const remoteCancel = job => { const t = remoteJobs.get(String(job || '')); if (t && t.cancel) t.cancel(); return { ok: true }; };
+
+
   // ---------- live CPU and memory ----------
   // One small sampler per running server. CPU is shown as a share of the whole PC (like Task Manager), memory as what Java really uses.
   const cores = Math.max(1, (os.cpus() || []).length || 1);
@@ -888,6 +967,15 @@ function create(ctx) {
         case 'sksBackupNow': return await backupNow(String(a.id || ''), { keep: a.keep });
         case 'sksSafeUpdate': return await safeUpdate(String(a.id || ''));
         case 'sksEvents': return { ok: true, seq: evSeq, list: events.filter(e => e.seq > (+a.since || 0)).slice(-100) };
+        case 'sksDrives': return drivesInfo();
+        case 'sksMoveServer': return await moveServer(a);
+        case 'sksRemoteBrowse': return await require('./ftpclient').browse(cleanCfg(a && a.cfg), a && a.dir ? String(a.dir) : '');
+        case 'sksRemotePrepare': return await remotePrepare(a);
+        case 'sksRemoteCancel': return remoteCancel(a && a.job);
+        case 'sksRemoteHosts': return hostsList();
+        case 'sksRemoteSave': return hostSave(a);
+        case 'sksRemoteLoad': return hostLoad(String((a && a.id) || ''));
+        case 'sksRemoteForget': return hostForget(String((a && a.id) || ''));
         case 'sksBaseInfo': return await baseInfo();
         case 'sksBaseMove': return await baseMove(a);
         case 'sksStats': return statsOf(String((a && a.id) || a));

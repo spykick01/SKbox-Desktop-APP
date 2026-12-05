@@ -18,19 +18,20 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 const batteries = {};
 let overlayOpaque = false, padTest = false, fgTarget = null, overlayTarget = null;
-const helperInfo = { error: '', lastGuide: 0, guides: 0, lastKey: '', diag: [] };
+const helperInfo = { error: '', lastGuide: 0, guides: 0, lastKey: '', diag: [], mode: '', build: '', startedAt: 0, readyMs: -1 };
 const menuDiag = { opens: 0, focused: 0, notFocused: 0, clicks: 0, relayed: 0, lastMs: -1, lastNote: '' };   // what happened the last times the SK menu opened (shown in Copy diagnostics)
 let win = null, tray = null, kiosk = true, helper = null, game = null, backdrop = null, overlayWin = null, overlayOpen = false, musicWin = null, musicUser = '', musicVisible = false, padCount = 0;
 const send = (ch, ...a) => { try { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); } catch {} try { if (overlayWin && !overlayWin.isDestroyed()) overlayWin.webContents.send(ch, ...a); } catch {} };
 const nativeHwnd = w => { try { const b = w.getNativeWindowHandle(); return b.length >= 8 ? String(b.readBigUInt64LE(0)) : String(b.readUInt32LE(0)); } catch { return ''; } };
-const displayNow = () => { try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch { return screen.getPrimaryDisplay(); } };
+const displayNow = () => { try { const t = sysmode && sysmode.targetDisplay(); if (t) return t; return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch { return screen.getPrimaryDisplay(); } };
 
 // ================= main window =================
 function createWindow() {
   const st = store.read('settings', {});
   kiosk = !st.windowed;
+  const tgt = sysmode && sysmode.targetDisplay();
   win = new BrowserWindow({
-    width: 1280, height: 720, minWidth: 900, minHeight: 560,
+    width: 1280, height: 720, minWidth: 900, minHeight: 560, ...(tgt ? { x: tgt.bounds.x, y: tgt.bounds.y } : {}),
     fullscreen: kiosk, kiosk, frame: !kiosk, backgroundColor: '#05060d', show: false, autoHideMenuBar: true,
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: true, backgroundThrottling: true }
@@ -133,6 +134,13 @@ function notify(title, body, force) { try { try { plus.logNotif(title, body); } 
 let lastRemoteInput = Date.now(), remoteSince = Date.now(), lastLvl = 0, swTicks = 0, swTold = false;
 const fitArgs = () => { const s = store.read('settings', {}); return { fit: ['auto', 'stretch', 'aspect'].includes(s.remoteFit) ? s.remoteFit : 'auto', taskbar: s.remoteTaskbar !== false }; };
 const display = require('./lib/display').create({ store, isWin, notify });
+// Projector / second screen, desktop mode (controller as mouse + keyboard), screen off, wireless controller batteries (src/lib/sysmode.js)
+const lowBatWarned = {};
+setInterval(async () => { try { if (!isWin || !padCount) return; (await sysmode.btBatteries()).forEach(b => { if (b.pct <= 15 && !lowBatWarned[b.name]) { lowBatWarned[b.name] = 1; notify('Controller battery low', b.name + ' is at ' + b.pct + '%. Plug it in or swap the batteries.', true); } else if (b.pct > 30) delete lowBatWarned[b.name]; }); } catch {} }, 300000);
+const sysmode = require('./lib/sysmode').create({ store, isWin, dir: app.getPath('userData'), screen, BrowserWindow, helper: () => helper, batteries: () => batteries, lockUI: () => lockUI(), overlayOpen: () => overlayOpen,
+  toast: t => { try { notify('SKBox', t, true); } catch {} }, openOsk: rest => { try { openOverlay({ osk: { value: '', target: 'desk' } }); } catch {} },
+  fixHelper: () => { try { helperInfo.build = ''; helperInfo.error = ''; try { fs.rmSync(path.join(app.getPath('userData'), 'helper'), { recursive: true, force: true }); } catch {} if (helper) { try { helper.stop(); } catch {} helper = null; } startHelper(); return { ok: true }; } catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 120) }; } },
+  moveMain: d => { try { if (!win || win.isDestroyed() || !d) return; const k = kiosk; if (k) win.setFullScreen(false); win.setBounds({ x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height }); if (k) win.setFullScreen(true); } catch {} } });
 const winApi = { list: winList, close: winClose, min: async a => { if (helper && helper.ready) helper.minimize(String(a.h)); return { ok: true }; }, front: async a => { if (helper && helper.ready) helper.restore(String(a.h)); return { ok: true }; }, cleanup: winCleanup };
 const extras = require('./lib/extras').create({
   store, notify, isWin, display, wins: winApi, getGame: () => game, helper: () => helper, remoteLive: () => remoteLive, lastInput: () => lastRemoteInput, sessionSince: () => remoteSince, fitArgs,
@@ -142,7 +150,8 @@ const extras = require('./lib/extras').create({
   launchApp: id => { let apps = store.read('apps', []); if (!Array.isArray(apps)) apps = apps.apps || []; const a = apps.find(x => x.id === id); if (a) launchApp(a).catch(() => {}); },
   lockPc: () => { if (isWin) execFile('rundll32.exe', ['user32.dll,LockWorkStation'], () => {}); },
   restartHelper: () => restartHelper(),
-  diag: () => ['Helper lines: ' + (helperInfo.diag || []).join(' | '), 'Helper error: ' + (helperInfo.error || 'none'), 'SK menu: opened ' + menuDiag.opens + 'x, got focus ' + menuDiag.focused + 'x (last after ' + menuDiag.lastMs + ' ms), never got focus ' + menuDiag.notFocused + 'x, click-to-focus used ' + menuDiag.clicks + 'x, controller presses passed on ' + menuDiag.relayed + (menuDiag.lastNote ? ', note: ' + menuDiag.lastNote : '')].join('\n')
+  diag: () => ['Helper start: ' + (helperInfo.mode || 'not started') + (helperInfo.readyMs >= 0 ? ', ready after ' + helperInfo.readyMs + ' ms' : ', never reported ready') + ', exe build: ' + (helperInfo.build || 'not tried') + ', controllers seen: ' + padCount + ', Xbox/PS presses seen by helper: ' + helperInfo.guides,
+    'Mouse mode: ' + (sysmode.deskOn() ? 'on' : 'off') + ', projector: ' + (sysmode.projActive() ? 'active' : 'off'), 'Helper lines: ' + (helperInfo.diag || []).join(' | '), 'Helper error: ' + (helperInfo.error || 'none'), 'SK menu: opened ' + menuDiag.opens + 'x, got focus ' + menuDiag.focused + 'x (last after ' + menuDiag.lastMs + ' ms), never got focus ' + menuDiag.notFocused + 'x, click-to-focus used ' + menuDiag.clicks + 'x, controller presses passed on ' + menuDiag.relayed + (menuDiag.lastNote ? ', note: ' + menuDiag.lastNote : '')].join('\n')
 });
 const plus = require('./lib/plus').create({
   store, notify, backupDir: path.join(app.getPath('userData'), 'save-backups'), desktop: app.getPath('desktop'), launch: a => launchApp(a), busy: () => !!game, running: id => !!(game && game.id === id), remote: on => setRemote(on), lockPc: () => { if (isWin) execFile('rundll32.exe', ['user32.dll,LockWorkStation'], () => {}); },
@@ -161,6 +170,8 @@ let playit = null;   // made right after the servers; the servers tell it when t
 const servers = require('./lib/servers').create({ store, dir: app.getPath('userData'), send, roots: { shots: path.join(app.getPath('pictures'), 'SKBox'), downloads: app.getPath('downloads'), desktop: app.getPath('desktop'), documents: app.getPath('documents'), data: app.getPath('userData') }, openPath: p => shell.openPath(p), copy: t => { try { require('electron').clipboard.writeText(t); } catch {} }, desktop: () => app.getPath('desktop'),
   resizeIcon: async f => { const img = nativeImage.createFromPath(String(f)); if (img.isEmpty()) return null; const sz = img.getSize(), side = Math.min(sz.width, sz.height), sq = img.crop({ x: Math.floor((sz.width - side) / 2), y: Math.floor((sz.height - side) / 2), width: side, height: side }); return sq.resize({ width: 64, height: 64, quality: 'best' }).toPNG(); },   // Minecraft wants a 64x64 square PNG
   onState: v => { if (playit) playit.onServer(v); },
+  encrypt: t => { try { const { safeStorage } = require('electron'); return safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(String(t)).toString('base64') : null; } catch { return null; } },   // saved host passwords are encrypted for this Windows user
+  decrypt: b => { try { const { safeStorage } = require('electron'); return safeStorage.decryptString(Buffer.from(String(b), 'base64')); } catch { return ''; } },
   notify: (t, b) => { try { if (Notification.isSupported()) new Notification({ title: t, body: b }).show(); } catch {} } });
 playit = require('./lib/playit').create({ store, dir: app.getPath('userData'), version: app.getVersion(), send, openExternal: u => shell.openExternal(u), servers: () => servers._.list().list, getServer: id => servers._.list().list.find(x => x.id === id), setFlag: (id, v) => { servers.run('sksSet', { id, playit: v }); } });
 const appstore = require('./lib/appstore').create({ store, progress: p => send('store:progress', p), openExternal: u => shell.openExternal(u) });
@@ -176,9 +187,9 @@ const vault = require('./lib/vault').create({ store, dir: app.getPath('userData'
 setInterval(() => { try { vault.tick(game); } catch {} }, 60000).unref();
 const libcheck = require('./lib/libcheck');
 ipcMain.handle('extras:do', async (_e, n, a) => {
-  if (n === 'libScan') return libcheck.check(a && a.apps); n = String(n || ''); let r = await plus.run(n, a); if (r === null) r = await roms.run(n, a); if (r === null) r = await gameinfo.run(n, a); if (r === null) r = await servers.run(n, a); if (r === null) r = await vault.run(n, a); if (r === null) r = await playit.run(n, a); if (r === null) r = await appstore.run(n, a); if (r === null) r = await setupMod.run(n, a); return r !== null ? r : extras.run(n, a); });
+  if (n === 'libScan') return libcheck.check(a && a.apps); n = String(n || ''); let r = await plus.run(n, a); if (r === null) r = await roms.run(n, a); if (r === null) r = await gameinfo.run(n, a); if (r === null) r = await servers.run(n, a); if (r === null) r = await vault.run(n, a); if (r === null) r = await playit.run(n, a); if (r === null) r = await appstore.run(n, a); if (r === null) r = await setupMod.run(n, a); if (r === null) r = await sysmode.run(n, a); return r !== null ? r : extras.run(n, a); });
 // The main SKBox window must not react to the controller while the SK menu is in front.
-function lockUI() { try { if (win && !win.isDestroyed()) win.webContents.send('input-lock', !!overlayOpen); if (helper && helper.ready) helper.padIn(padTest || overlayOpen); } catch {} }
+function lockUI() { try { if (win && !win.isDestroyed()) win.webContents.send('input-lock', !!overlayOpen || sysmode.deskOn()); if (helper && helper.ready) helper.padIn(padTest || overlayOpen); sysmode.applyDesk(); } catch {} }
 const splitArgs = s => (String(s || '').match(/"[^"]*"|\S+/g) || []).map(x => x.replace(/^"|"$/g, ''));
 function applyCompat(exe) { // old-game fixes: Windows compatibility flags for this one program (current user only). Fullscreen optimizations stay ON so games can be streamed.
   if (!isWin) return;
@@ -341,6 +352,7 @@ async function launchApp(a) {
     game.app = a; try { plus.queueRemove(a.id); plus.applyProfile(a); } catch {}
     try { if (a.saves && a.saves.onLaunch && !vault.handles(a)) plus.backupSaves(a, 'launch'); } catch {}
     try { vault.onLaunch(a); } catch {}
+    try { sysmode.onGameStart(); } catch {}
     try { extras.onGameStart(); } catch {}
     statsTouch(a.id, 0);
     try { await plus.pre(a); } catch {}
@@ -378,16 +390,38 @@ function backdropFade() { try { if (backdrop && !backdrop.isDestroyed()) backdro
 
 // ================= helper (controller guide button, controller count, fullscreen) =================
 const helperScript = () => path.join(__dirname, 'native', 'helper.ps1').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+// The helper is compiled ONCE into its own .exe with the C# compiler that ships with Windows (csc.exe), so it starts fast and does not depend on
+// PowerShell compiling it every time. Until that .exe exists (the very first start), or if it cannot be built, PowerShell compiles it like before.
+const helperSrc = () => path.join(path.dirname(helperScript()), 'helper.cs');
+function helperExePath() { try { const h = require('crypto').createHash('sha1').update(fs.readFileSync(helperSrc())).digest('hex').slice(0, 10); return path.join(app.getPath('userData'), 'helper', 'skbox-helper-' + h + '.exe'); } catch { return ''; } }
+function buildHelperExe() {
+  return new Promise(res => {
+    const out = helperExePath(); if (!out) { helperInfo.build = 'helper.cs not found'; return res(''); }
+    if (fs.existsSync(out)) { helperInfo.build = 'ready'; return res(out); }
+    const fw = [process.env.windir || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'].join(path.sep), fw32 = fw.replace('Framework64', 'Framework'), csc = fs.existsSync(fw) ? fw : fs.existsSync(fw32) ? fw32 : '';
+    if (!csc) { helperInfo.build = 'csc.exe not found'; return res(''); }
+    try { fs.mkdirSync(path.dirname(out), { recursive: true }); fs.readdirSync(path.dirname(out)).forEach(n => { if (/^skbox-helper-.*\.(exe|tmp)$/.test(n)) try { fs.unlinkSync(path.join(path.dirname(out), n)); } catch {} }); } catch {}
+    const tmp = out + '.tmp';
+    execFile(csc, ['/nologo', '/target:exe', '/optimize+', '/r:System.dll', '/out:' + tmp, helperSrc()], { windowsHide: true, timeout: 60000 }, (e, so, se) => {
+      if (e) { helperInfo.build = ('compile failed: ' + String(so || se || e.message).replace(/\s+/g, ' ')).slice(0, 300); return res(''); }
+      try { fs.renameSync(tmp, out); helperInfo.build = 'built'; res(out); } catch (x) { helperInfo.build = 'could not save: ' + x.message; res(''); }
+    });
+  });
+}
 function startHelper() {
   if (!isWin) return;
-  helper = new HelperClient({ script: helperScript() });
+  const exe = helperExePath(), have = exe && fs.existsSync(exe);
+  helperInfo.mode = have ? 'program' : 'PowerShell'; helperInfo.startedAt = Date.now();
+  helper = new HelperClient({ script: helperScript(), exe: have ? exe : '' });
+  if (!have) buildHelperExe().then(() => {});   // next start uses the compiled program
   helper.on('guide', (k, hwnd, pid, fsFlag) => {
     helperInfo.lastGuide = Date.now(); helperInfo.guides++; helperInfo.lastKey = k;
     fgTarget = hwnd && hwnd !== '0' && pid && pid !== process.pid ? { hwnd, pid, fs: !!fsFlag, at: Date.now() } : null;
     toggleOverlay();
   });
   helper.on('diag', l => { helperInfo.diag.push(l); if (helperInfo.diag.length > 12) helperInfo.diag.shift(); });
-  helper.on('ready', () => { helperInfo.error = ''; if (remoteLive) helper.remote(store.read('settings', {}).gameWindow !== 'off', fitArgs().fit, fitArgs().taskbar); if (overlayOpen) helper.padIn(true); });
+  helper.on('desk', (k, rest) => { try { if (k === 'osk') { fgTarget = rest && rest[0] && rest[0] !== '0' && parseInt(rest[1], 10) !== process.pid ? { hwnd: rest[0], pid: parseInt(rest[1], 10) || 0, fs: rest[2] === '1', at: Date.now() } : null; } sysmode.onHelperEvent(k, null, rest); } catch {} });
+  helper.on('ready', () => { helperInfo.readyMs = Date.now() - helperInfo.startedAt; helperInfo.mode = helper.mode === 'exe' ? 'program' : 'PowerShell'; try { sysmode.onHelperReady(); } catch {} helperInfo.error = ''; if (remoteLive) helper.remote(store.read('settings', {}).gameWindow !== 'off', fitArgs().fit, fitArgs().taskbar); if (overlayOpen) helper.padIn(true); });
   helper.on('padin', (slot, act) => {
     try { if (overlayWin && !overlayWin.isDestroyed() && (overlayOpen || overlayWin.isVisible())) { menuDiag.relayed++; overlayWin.webContents.send('padin', slot, act); } else if (padTest) send('padtest', slot, act); } catch {}
   });
@@ -421,7 +455,7 @@ function ensureOverlay() {
   return overlayWin;
 }
 function overlayStateObj(opts) {
-  return { game: gameState(), players: playersMeta(), apps: store.read('apps', []), settings: store.read('settings', {}), pads: padCount, music: !!(musicWin && !musicWin.isDestroyed()), opts: opts || {}, helper: !!(helper && helper.ready), covers: COVER_DIR(), stats: store.read('stats', {}), batteries, opaque: overlayOpaque, remote: remoteState() };
+  return { game: gameState(), players: playersMeta(), apps: store.read('apps', []), settings: store.read('settings', {}), pads: padCount, music: !!(musicWin && !musicWin.isDestroyed()), opts: opts || {}, helper: !!(helper && helper.ready), covers: COVER_DIR(), stats: store.read('stats', {}), batteries, desk: sysmode.deskOn(), opaque: overlayOpaque, remote: remoteState() };
 }
 function openOverlay(opts) {
   setTimeout(() => lockUI(), 0);
@@ -528,6 +562,11 @@ ipcMain.handle('music:cmd', async (_e, c, arg) => {
 ipcMain.on('guest:home', e => { if (musicWin && !musicWin.isDestroyed() && e.sender === musicWin.webContents) hideMusic(true); });
 ipcMain.on('guest:osk', (e, o) => { if (musicWin && !musicWin.isDestroyed() && e.sender === musicWin.webContents) openOverlay({ osk: { value: (o && o.value) || '', target: 'music' } }); });
 ipcMain.handle('overlay:osk-result', (_e, r) => {
+  if (r && r.target === 'desk') {   // text typed on the SK keyboard goes to whatever window was in front
+    closeOverlay(true);
+    if (!r.cancel && r.text != null && helper && helper.ready) setTimeout(() => { helper.typeText(String(r.text).slice(0, 400)); if (r.send) setTimeout(() => helper.typeText('\n'), 120); }, 450);
+    return true;
+  }
   closeOverlay(false);
   if (r && r.target === 'music' && musicWin && !musicWin.isDestroyed()) {
     if (!r.cancel) musicWin.webContents.executeJavaScript('(function(t,s){var e=document.activeElement;if(!e)return;if(e.isContentEditable){e.textContent=t;e.dispatchEvent(new Event("input",{bubbles:true}));}else{var pr=e.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,ds=Object.getOwnPropertyDescriptor(pr,"value");if(ds&&ds.set)ds.set.call(e,t);else e.value=t;e.dispatchEvent(new Event("input",{bubbles:true}));}if(s){e.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",code:"Enter",keyCode:13,which:13,bubbles:true}));}})(' + JSON.stringify(String(r.text || '')) + ',' + (r.send ? 'true' : 'false') + ')').catch(() => {});
@@ -540,7 +579,7 @@ ipcMain.handle('overlay:osk-result', (_e, r) => {
 // Windows opens Xbox Game Bar when you press the controller's Xbox button, and then SKBox never sees it.
 // This turns off just that one shortcut (Windows Settings > Gaming > Xbox Game Bar) for the current user.
 function takeGuide(on) { if (!isWin) return; for (const v of ['UseNexusForGameBarEnabled', 'GamepadNexusChordEnabled']) execFile('reg', ['add', 'HKCU\\Software\\Microsoft\\GameBar', '/v', v, '/t', 'REG_DWORD', '/d', on ? '0' : '1', '/f'], { windowsHide: true }, () => {}); }
-ipcMain.handle('helper:status', () => ({ ready: !!(helper && helper.ready), error: helperInfo.error, lastGuide: helperInfo.lastGuide, guides: helperInfo.guides, lastKey: helperInfo.lastKey, diag: helperInfo.diag.slice(), pads: padCount, batteries, ovMode: store.read('settings', {}).ovMode || 'auto', takeGuide: store.read('settings', {}).takeGuide !== false }));
+ipcMain.handle('helper:status', () => ({ ready: !!(helper && helper.ready), mode: helperInfo.mode, build: helperInfo.build, readyMs: helperInfo.readyMs, error: helperInfo.error, lastGuide: helperInfo.lastGuide, guides: helperInfo.guides, lastKey: helperInfo.lastKey, diag: helperInfo.diag.slice(), pads: padCount, batteries, ovMode: store.read('settings', {}).ovMode || 'auto', takeGuide: store.read('settings', {}).takeGuide !== false }));
 ipcMain.handle('helper:padTest', (_e, on) => { padTest = !!on; if (helper) helper.padIn(padTest || overlayOpen); return padTest; });
 ipcMain.handle('helper:testMenu', () => { if (!overlayOpen) toggleOverlay(); return true; });
 ipcMain.handle('sys:takeGuide', (_e, on) => { const s = store.read('settings', {}); s.takeGuide = !!on; store.write('settings', s); takeGuide(!!on); return !!on; });
@@ -814,6 +853,7 @@ app.whenReady().then(async () => {
   const st = store.read('settings', {});
   if (st.startup === undefined && (isWin || process.platform === 'darwin')) { app.setLoginItemSettings({ openAtLogin: true }); st.startup = true; store.write('settings', st); }
   if (st.takeGuide !== false) takeGuide(true);
+  try { await Promise.race([sysmode.projectorStart(), new Promise(r => setTimeout(r, 9000))]); } catch {}
   createWindow(); setupTray(); setupUpdates(); startHelper(); extras.start(); display.start();
   if (isWin && store.read('settings', {}).remoteAutoStart) setTimeout(async () => { try { await remoteInit().start(); pushRemote(); } catch {} }, 4000);
   globalShortcut.register('Control+Shift+B', comeBack);
@@ -825,5 +865,5 @@ app.whenReady().then(async () => {
   hk('Control+Alt+Shift+T', () => extras.run('taskmgr'));                                  // Task Manager
   extras.hotkeys(globalShortcut); display.hotkeys(globalShortcut);
 });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); try { helper && helper.stop(); } catch {} });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); try { helper && helper.stop(); } catch {} try { sysmode.stop(); sysmode.projectorStop(); } catch {} });
 app.on('window-all-closed', () => app.quit());

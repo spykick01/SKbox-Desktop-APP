@@ -431,3 +431,27 @@ body.calm .amb .ab,body.calm .ambclock,body.calm .pressa{animation:none}
 .docf{background:var(--panel2);border:1px solid color-mix(in srgb,#f59e0b 40%,var(--line));border-left:4px solid #f59e0b;border-radius:1rem;padding:1rem 1.2rem;margin-bottom:.8rem}.docf h4{margin:0 0 .3rem;font-size:1.1rem}.docf p{margin:.2rem 0 .6rem;color:var(--dim);line-height:1.45}
 .docok{background:var(--panel2);border:1px solid color-mix(in srgb,#4ade80 40%,var(--line));border-radius:1rem;padding:1rem 1.2rem;margin-bottom:.8rem;line-height:1.5}
 .docf.fixed{opacity:.6;border-left-color:#4ade80}.docdone{color:#86efac!important;font-weight:700}
+
+/* ---- controller batteries ---- */
+.batslot{display:inline-flex;align-items:center}
+.bat{display:inline-flex;align-items:flex-end;gap:2px;height:.95rem;padding:0 .1rem;vertical-align:middle}
+.bat i{display:block;width:.26rem;border-radius:2px;background:rgba(255,255,255,.18)}
+.bat i:nth-child(1){height:38%}.bat i:nth-child(2){height:68%}.bat i:nth-child(3){height:100%}
+.bat.l3 i,.bat.l2 i:nth-child(-n+2),.bat.l1 i:nth-child(1){background:#4ade80}
+.bat.l1 i:nth-child(1),.bat.l0 i:nth-child(1){background:#ff6b6b}
+.bat.l2 i:nth-child(-n+2){background:#fbbf24}
+.bat.wired{font-size:.8rem;color:var(--a)}
+/* ---- controller setup ---- */
+.csetup{min-width:min(60rem,92vw)}
+.cs-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:.9rem;margin:1rem 0 1.2rem}
+.cs-card{padding:1rem .8rem;border-radius:16px;background:var(--panel2);border:2px solid var(--line);text-align:center;transition:transform .2s,border-color .2s,box-shadow .2s}
+.cs-card.waiting{animation:cspulse 1.6s ease-in-out infinite}
+.cs-card.claimed{border-color:var(--a);box-shadow:0 0 0 3px color-mix(in srgb,var(--a) 35%,transparent);transform:translateY(-4px)}
+.cs-ic{font-size:2.2rem}.cs-name{font-weight:700;margin:.3rem 0 .1rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cs-sub{font-size:.8rem;color:var(--dim);min-height:1.2rem}
+.cs-p{margin-top:.5rem;font-weight:800;font-size:1.05rem;color:var(--a)}
+.cs-card.waiting .cs-p{color:var(--dim);font-weight:600}
+@keyframes cspulse{0%,100%{border-color:var(--line)}50%{border-color:color-mix(in srgb,var(--a) 55%,var(--line))}}
+/* ---- helper warning in the SK menu ---- */
+.ovwarn{margin:.5rem 0 .8rem;padding:.6rem .9rem;border-radius:12px;background:rgba(255,107,107,.16);border:1px solid #ff6b6b;font-size:.85rem;line-height:1.35}
+.volrow{grid-column:span 2}

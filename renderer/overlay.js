@@ -31,7 +31,7 @@
   sk.on('padin', () => dropCatcher());
   window.addEventListener('keydown', () => dropCatcher(), true);
   function open(s) {
-    putCatcher(); reset(); st = s; lastTab = 'main'; S.settings = s.settings || {}; S.players = s.players || [null, null]; S.apps = s.apps || []; S.active = 0;
+    putCatcher(); reset(); st = s; S.bat = s.batteries || {}; lastTab = 'main'; S.settings = s.settings || {}; S.players = s.players || [null, null]; S.apps = s.apps || []; S.active = 0;
     { const skin = K.applySkin ? K.applySkin(S.settings) : 'glass'; if (skin === 'glass') { document.documentElement.style.setProperty('--a', S.settings.accent || '#2dd4bf'); document.documentElement.style.removeProperty('font-size'); } else document.documentElement.style.fontSize = K.skinScale !== 1 ? 'calc(clamp(13px, 2vh, 26px) * ' + K.skinScale + ')' : ''; }   // the SK menu wears the same theme
     K.padFromHelper = !!s.helper;
     if (OPAQUE) { const b = S.settings.bg || 'dynamic'; K.setWall(b.startsWith('file:') ? fileUrl(b.slice(5)) : (b === 'dynamic' ? '' : 'assets/bg/' + b + '.jpg')); }
@@ -51,8 +51,9 @@
     S.backFn = () => sk.overlay.close(); S.startFn = () => sk.overlay.home();
     const m = el('div', 'ovmenu'), head = el('div', 'ovhead'), chips = el('div', 'ovplayers'); panel = el('div', 'ovpanel');
     head.innerHTML = '<div class="g">' + (st.game ? esc(st.game.name) : 'SKBox') + '</div><div class="t">' + (st.game ? 'Playing for ' + minutes() + ' min' : 'No game running') + ' \u00B7 ' + K.fmtTime(new Date()) + '</div>';
-    [0, 1].forEach(i => { const p = S.players[i]; if (p) chips.insertAdjacentHTML('beforeend', '<div class="chip">' + avatar(p) + '<span>' + esc(p.nick || p.u) + '</span><span class="pn">P' + (i + 1) + '</span></div>'); });
-    head.appendChild(chips); m.appendChild(head);
+    [0, 1].forEach(i => { const p = S.players[i]; if (p) chips.insertAdjacentHTML('beforeend', '<div class="chip">' + avatar(p) + '<span>' + esc(p.nick || p.u) + '</span><span class="pn">P' + (i + 1) + '</span><span class="batslot" data-p="' + i + '"></span></div>'); });
+    head.appendChild(chips); m.appendChild(head); setTimeout(() => K.batRefresh && K.batRefresh(), 0);
+    if (!st.helper) m.appendChild(el('div', 'ovwarn', 'The controller helper is not running, so this menu may not answer the controller until you click it once. Settings > Extras &amp; QOL > Copy diagnostics tells why.'));
     const qbar = el('div', 'qbar'), qb = {}; const qbtn = (key, text, fn) => { const b = nav(el('button', 'qb', text)); b.onclick = fn; qb[key] = b; qbar.appendChild(b); return b; };
     qbtn('vol', '\u{1F50A} Volume', () => sk.sys.volume('mute')).title = 'Mute / unmute the PC'; qb.vol._adjust = d => { sk.sys.volume(d < 0 ? 'down' : 'up'); K.snd && K.snd.play('move'); };
     qbtn('shot', '\u{1F4F8} Screenshot', () => shot()); qbtn('mic', '\u{1F3A4} Mic on', () => { sk.party.cmd('mute', { toggle: true }); }); qb.mic.style.display = 'none';
@@ -74,6 +75,8 @@
         ...(st.remote && st.remote.on ? [['remote', '\u{1F4E1}', 'Remote play', () => remotePanel(), st.remote.client ? st.remote.client.name + ' is playing. Disconnect, fix the picture or change quality.' : 'Remote play is on. Nobody is connected.']] : []),
         ['vol', '\u{1F50A}', 'Volume', () => sk.sys.volume('mute'), 'Left and right change the volume. Press A to mute.'],
         ['shot', '\u{1F4F8}', 'Screenshot', () => shot(), 'Saves a picture to Pictures\\SKBox.'],
+        ['mouse', '\u{1F5B1}', st.desk ? 'Mouse mode: turn off' : 'Mouse mode', async () => { const r = await sk.extras.do('sysDeskToggle', { on: !st.desk }); if (r && r.ok === false) { toast(r.error || 'Mouse mode could not start'); return; } sk.overlay.close(); }, st.desk ? 'The controller is a mouse and keyboard right now. Turn it back to normal.' : 'Use the controller as a mouse and keyboard in programs that have no controller support. Hold View + Start to turn it off again.'],
+        ['screenoff', '\u{1F319}', 'Screen off', async () => { const r = await sk.extras.do('sysScreenOff'); if (r && r.ok === false) { toast(r.error || 'Could not turn the screen off'); return; } sk.overlay.close(false); }, 'Turns the picture off and keeps the PC running. Any controller button wakes it.'],
         ['power', '\u23FB', 'Power', () => power(), 'Sleep, restart or shut down.']]]
     ].map(g => [g[0], g[1].filter(x => x[0] !== 'close' || st.game)]);
     // SK menu 4.0: a sidebar of tabs. The Main tab holds what you reach for most (Resume, Home, Close game, Quick play, Volume, Screenshot);
@@ -85,7 +88,7 @@
       ['main', '\u2302', 'Main', st.game ? 'Back to your game, or somewhere else' : 'Where to next', pick(['resume', 'home', 'close', 'quick', 'vol', 'shot', 'mic'])],
       ['social', '\u{1F3A7}', 'Social', 'Party, messages and music', pick(['party', 'msg', 'music'])],
       ['games', '\u{1F3AE}', 'Games', 'Your most recent games and apps. Starting another game closes the one you are in.', []],
-      ['system', '\u{1F5A5}', 'System', 'Controllers, windows, Remote play and power', pick(['players', 'windows', 'remote', 'power'])]
+      ['system', '\u{1F5A5}', 'System', 'Controllers, windows, Remote play and power', pick(['players', 'windows', 'remote', 'mouse', 'screenoff', 'power'])]
     ];
     menuItems = {}; const tabBtns = {}, tabOf = {}; tabs.forEach(t => t[4].forEach(x => { tabOf[x[0]] = t[0]; }));
     const wantTab = tabOf[focusId] || lastTab || 'main';
@@ -234,7 +237,7 @@
   async function players(auto) {
     subView('players', auto ? 'Player 2 joined' : 'Players & controllers', auto ? 'Choose your profile and you are in.' : 'Controllers connected: ' + (st.pads || 0));
     const list = await sk.auth.list(); if (mode !== 'players') return;
-    [0, 1].forEach(i => { const p = S.players[i]; panel.insertAdjacentHTML('beforeend', '<div class="item" style="cursor:default"><div>Player ' + (i + 1) + '<small>' + (p ? '@' + esc(p.u) : 'Empty') + '</small></div><div class="r">' + (p ? esc(p.nick || p.u) : '') + '</div></div>'); });
+    [0, 1].forEach(i => { const p = S.players[i]; panel.insertAdjacentHTML('beforeend', '<div class="item" style="cursor:default"><div>Player ' + (i + 1) + '<small>' + (p ? '@' + esc(p.u) : 'Empty') + '</small></div><div class="r">' + K.batHtml(K.batFor(i)) + ' ' + (p ? esc(p.nick || p.u) : '') + '</div></div>'); });
     const pick = (slot, label) => {
       panel.appendChild(el('p', 'sub', label)); const grid = el('div', 'gchips');
       list.concat([{ u: 'guest', guest: true, nick: 'Guest' }]).forEach((p, k) => {
