@@ -46,6 +46,8 @@ class HelperClient extends EventEmitter {
       case 'DIAG': this.emit('diag', r.join(' ')); break;
       case 'PONG': this.emit('pong'); break;
       case 'DESK': this.emit('desk', r[0] || '', r.slice(1)); break;
+      case 'MONS': try { this.emit('mons', JSON.parse(r.join(' '))); } catch (_) { this.emit('mons', []); } break;
+      case 'MONRES': this.emit('monres', r.join(' ')); break;
       case 'SCREEN': this.emit('screen', r[0] || ''); break;
       case 'PAD': this.emit('padin', parseInt(r[0], 10) || 0, r[1] || ''); break;
       case 'BAT': this.emit('battery', parseInt(r[0], 10) || 0, parseInt(r[1], 10) || 0, parseInt(r[2], 10) || 0); break;
@@ -64,6 +66,10 @@ class HelperClient extends EventEmitter {
   fixFullscreen(hwnd) { if (/^-?\d+$/.test(String(hwnd))) this.send('FIXFS ' + hwnd); }
   desk(on, speed, chord) { this.send('DESK ' + (on ? 1 : 0) + ' ' + Math.max(1, Math.min(10, speed | 0 || 5)) + ' ' + (chord === false ? 0 : 1)); }
   screen(on) { this.send('SCREEN ' + (on ? 1 : 0)); }
+  // Project mode: list the plugged-in screens, and turn exactly one of them on or off
+  monitors(ms) { return new Promise(res => { if (!this.ready) return res(null); let done = false; const t = setTimeout(() => { if (!done) { done = true; this.removeListener('mons', f); res(null); } }, ms || 8000); const f = l => { if (done) return; done = true; clearTimeout(t); res(l); }; this.once('mons', f); this.send('MON'); }); }
+  monitorSet(on, id, ms) { return new Promise(res => { if (!this.ready) return res({ ok: false, error: 'The controller helper is not running.' }); let done = false; const t = setTimeout(() => { if (!done) { done = true; this.removeListener('monres', f); res({ ok: false, error: 'Windows took too long to answer.' }); } }, ms || 15000); const f = m => { if (done) return; done = true; clearTimeout(t); res(m === 'ok' ? { ok: true } : { ok: false, error: String(m).replace(/^err\s*/, '') }); }; this.once('monres', f); this.send('MONSET ' + (on ? 1 : 0) + ' ' + id); }); }
+  projGuard(id) { this.send('PROJGUARD ' + (id || '-')); }
   batteryNow() { this.send('BATQ'); }
   typeText(text) { const u = []; for (let i = 0; i < String(text || '').length && u.length < 400; i++) u.push(String(text).charCodeAt(i)); if (u.length) this.send('IT ' + u.join(',')); }
   padIn(on) { this.send('PADIN ' + (on ? 1 : 0)); }

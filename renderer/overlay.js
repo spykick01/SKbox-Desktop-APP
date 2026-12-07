@@ -76,6 +76,7 @@
         ['vol', '\u{1F50A}', 'Volume', () => sk.sys.volume('mute'), 'Left and right change the volume. Press A to mute.'],
         ['shot', '\u{1F4F8}', 'Screenshot', () => shot(), 'Saves a picture to Pictures\\SKBox.'],
         ['mouse', '\u{1F5B1}', st.desk ? 'Mouse mode: turn off' : 'Mouse mode', async () => { const r = await sk.extras.do('sysDeskToggle', { on: !st.desk }); if (r && r.ok === false) { toast(r.error || 'Mouse mode could not start'); return; } sk.overlay.close(); }, st.desk ? 'The controller is a mouse and keyboard right now. Turn it back to normal.' : 'Use the controller as a mouse and keyboard in programs that have no controller support. Hold View + Start to turn it off again.'],
+        ...((st.projOn || st.proj) ? [['project', '\u{1F4FD}', st.proj ? 'Project mode: turn off' : 'Project mode', async () => { const r = await sk.extras.do('sysProjToggle'); if (r && r.ok === false) { toast(r.error || 'Project mode could not change'); return; } sk.overlay.close(); }, st.proj ? 'Switches the project screen off again and brings SKBox back to your main screen.' : 'Switches the project screen on and shows SKBox there.']] : []),
         ['screenoff', '\u{1F319}', 'Screen off', async () => { const r = await sk.extras.do('sysScreenOff'); if (r && r.ok === false) { toast(r.error || 'Could not turn the screen off'); return; } sk.overlay.close(false); }, 'Turns the picture off and keeps the PC running. Any controller button wakes it.'],
         ['power', '\u23FB', 'Power', () => power(), 'Sleep, restart or shut down.']]]
     ].map(g => [g[0], g[1].filter(x => x[0] !== 'close' || st.game)]);
@@ -88,7 +89,7 @@
       ['main', '\u2302', 'Main', st.game ? 'Back to your game, or somewhere else' : 'Where to next', pick(['resume', 'home', 'close', 'quick', 'vol', 'shot', 'mic'])],
       ['social', '\u{1F3A7}', 'Social', 'Party, messages and music', pick(['party', 'msg', 'music'])],
       ['games', '\u{1F3AE}', 'Games', 'Your most recent games and apps. Starting another game closes the one you are in.', []],
-      ['system', '\u{1F5A5}', 'System', 'Controllers, windows, Remote play and power', pick(['players', 'windows', 'remote', 'mouse', 'screenoff', 'power'])]
+      ['system', '\u{1F5A5}', 'System', 'Controllers, windows, Remote play and power', pick(['players', 'windows', 'remote', 'mouse', 'project', 'screenoff', 'power'])]
     ];
     menuItems = {}; const tabBtns = {}, tabOf = {}; tabs.forEach(t => t[4].forEach(x => { tabOf[x[0]] = t[0]; }));
     const wantTab = tabOf[focusId] || lastTab || 'main';

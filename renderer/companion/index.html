@@ -23,13 +23,23 @@ main{flex:1;min-height:0;overflow-y:auto;padding:1rem}nav{display:flex;border-to
 .sv-cmd{display:flex;gap:.5rem;margin-top:.6rem}.sv-cmd input{flex:1}.sv-cmd .btn{width:auto;margin:0;padding:.7rem 1rem}
 .sv-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:.8rem}.sv-head h3{margin:0}.sv-bell{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:2rem;padding:.4rem .8rem;font-size:.85rem}
 </style>
-</head><body>
+<style>
+.mr-grid{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}.mr-card{background:var(--card);border:1px solid var(--line);border-radius:1.1rem;padding:1rem .9rem;text-align:left;color:var(--txt);font:inherit;display:flex;flex-direction:column;gap:.2rem}.mr-card i{font-style:normal;font-size:1.8rem}.mr-card small{color:var(--dim);font-size:.78rem}.mr-card.off{opacity:.45}
+.mr-np{display:flex;gap:.8rem;align-items:center}.mr-np img,.mr-ph{width:4.6rem;height:4.6rem;border-radius:.8rem;object-fit:cover;background:#222a44;display:flex;align-items:center;justify-content:center;font-size:1.6rem;flex:none}.mr-np>div:last-child{min-width:0;flex:1}.mr-np b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr-bar{height:.4rem;border-radius:1rem;background:#2a3250;margin:.4rem 0;overflow:hidden}.mr-bar i{display:block;height:100%;background:var(--a)}
+.mr-row{display:flex;align-items:center;gap:.6rem;padding:.55rem 0;border-top:1px solid var(--line)}.mr-row .btn{width:auto;margin:0;padding:.5rem .8rem}.mr-row b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr-shoulders{display:flex;gap:.6rem;margin:.6rem 0}.mr-shoulders button{flex:1;padding:.8rem;border-radius:.9rem;border:1px solid var(--line);background:var(--card);color:var(--txt);font:inherit;font-weight:700}
+.mr-pad{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin:1rem 0}.mr-dpad{display:grid;grid-template-columns:repeat(3,3.6rem);grid-template-rows:repeat(3,3.6rem);gap:.3rem}.mr-dpad button,.mr-abxy button{border-radius:1rem;border:1px solid var(--line);background:var(--card);color:var(--txt);font:inherit;font-weight:800;font-size:1.1rem}.mr-dpad button:active,.mr-abxy button:active,.mr-shoulders button:active{background:var(--a)}
+.mr-abxy{display:grid;grid-template-columns:repeat(2,3.9rem);grid-template-rows:repeat(2,3.9rem);gap:.4rem;transform:rotate(0)}.mr-abxy button{border-radius:50%}.mr-abxy .a{background:#1f6a3d;grid-column:2;grid-row:2}.mr-abxy .b{background:#7a2b2b;grid-column:2;grid-row:1;}.mr-abxy .x{background:#27427a;grid-column:1;grid-row:2}.mr-abxy .y{background:#7a6a1f;grid-column:1;grid-row:1}
+.mr-up{padding:.5rem 0;border-top:1px solid var(--line);font-size:.9rem}.mr-up span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr-shot{width:100%;border-radius:.9rem;border:1px solid var(--line);background:#05060d;min-height:8rem;display:block}
+</style></head><body>
 <div id="app">
 <div id="login" class="login hide"><h1>SKBox</h1><p>Enter the PIN shown in SKBox &gt; Settings &gt; Phone companion.</p><input id="pin" class="pin" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="off"><button class="btn" id="go">Connect</button><div class="err" id="err"></div></div>
 <div id="shell" class="hide" style="display:flex;flex-direction:column;height:100%">
 <header><span class="dot" id="dot"></span><b id="title">SKBox</b><span class="sub" id="clock"></span></header>
 <main id="main"></main>
-<nav><button data-t="games" class="on"><i>&#127918;</i>Games</button><button data-t="play"><i>&#9654;</i>Playing</button><button data-t="srv" id="navsrv" style="display:none"><i>&#128421;</i>Servers</button><button data-t="pad"><i>&#128433;</i>Trackpad</button><button data-t="keys"><i>&#9000;</i>Keys</button></nav>
+<nav><button data-t="games" class="on"><i>&#127918;</i>Games</button><button data-t="play"><i>&#9654;</i>Playing</button><button data-t="srv" id="navsrv" style="display:none"><i>&#128421;</i>Servers</button><button data-t="pad"><i>&#128433;</i>Trackpad</button><button data-t="keys"><i>&#9000;</i>Keys</button><button data-t="more"><i>&#10010;</i>More</button></nav>
 </div></div><div class="toast" id="toast"></div>
 <script>
 (function () {
@@ -42,7 +52,7 @@ main{flex:1;min-height:0;overflow-y:auto;padding:1rem}nav{display:flex;border-to
   $('#pin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#go').click(); });
   Array.prototype.forEach.call(document.querySelectorAll('nav button'), function (b) { b.onclick = function () { tab = b.dataset.t; Array.prototype.forEach.call(document.querySelectorAll('nav button'), function (x) { x.classList.toggle('on', x === b); }); buzz(8); render(); if (tab === 'srv') refreshSrv(); }; });
   function start() { $('#login').classList.add('hide'); $('#shell').classList.remove('hide'); poll(); evtLoop(); }
-  function poll() { clearTimeout(poll.t); if (!tok) return; api('/api/state').then(function (s) { S = s; $('#navsrv').style.display = s.servers === false ? 'none' : ''; $('#dot').classList.add('on'); $('#title').textContent = s.name || 'SKBox'; if (document.activeElement && document.activeElement.id === 'srch') { return; } if (tab !== 'pad' && tab !== 'keys') render(); }).catch(function () { $('#dot').classList.remove('on'); }); poll.t = setTimeout(poll, 3000); }
+  function poll() { clearTimeout(poll.t); if (!tok) return; api('/api/state').then(function (s) { S = s; $('#navsrv').style.display = s.servers === false ? 'none' : ''; $('#dot').classList.add('on'); $('#title').textContent = s.name || 'SKBox'; if (document.activeElement && document.activeElement.id === 'srch') { return; } if (tab !== 'pad' && tab !== 'keys' && !(tab === 'more' && MR.sub)) render(); }).catch(function () { $('#dot').classList.remove('on'); }); poll.t = setTimeout(poll, 3000); }
   setInterval(function () { var d = new Date(); $('#clock').textContent = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }, 5000);
 
   // ===== Servers tab: your Minecraft servers (SKServers) from the phone =====
@@ -126,6 +136,8 @@ main{flex:1;min-height:0;overflow-y:auto;padding:1rem}nav{display:flex;border-to
       Array.prototype.forEach.call(m.querySelectorAll('[data-v]'), function (b) { b.onclick = function () { api('/api/volume', { dir: b.dataset.v }); buzz(8); }; });
       Array.prototype.forEach.call(m.querySelectorAll('[data-q]'), function (b) { b.onclick = function () { api('/api/queue', { op: 'remove', id: b.dataset.id }).then(poll); }; });
       Array.prototype.forEach.call(m.querySelectorAll('[data-p]'), function (b) { b.onclick = function () { if (confirm('Really ' + b.dataset.p + ' the PC?')) api('/api/power', { what: b.dataset.p, confirm: true }).then(function (r) { toast(r.ok ? 'Done' : (r.error || 'Not allowed')); }); }; });
+    } else if (tab === 'more') {
+      renderMore(m);
     } else if (tab === 'srv') {
       renderSrv();
     } else if (tab === 'pad') {
@@ -136,6 +148,84 @@ main{flex:1;min-height:0;overflow-y:auto;padding:1rem}nav{display:flex;border-to
       Array.prototype.forEach.call(m.querySelectorAll('[data-k]'), function (b) { b.onclick = function () { api('/api/key', { key: b.dataset.k }); buzz(8); }; });
       function sendT(enter) { var t = $('#txt').value; if (!t && !enter) return; api('/api/text', { text: t }).then(function () { if (enter) api('/api/key', { key: 'enter' }); $('#txt').value = ''; toast('Sent'); }); } $('#send').onclick = function () { sendT(false); }; $('#sendE').onclick = function () { sendT(true); };
     }
+  }
+
+  // ===== More: music, SKBox pad, send to PC, screen view, PC controls =====
+  var MR = { sub: '', timer: null, res: [], q: '', busyShot: false };
+  function each(l, f) { Array.prototype.forEach.call(l, f); }
+  function mApi(op, b) { b = b || {}; b.op = op; return api('/api/music', b); }
+  function stopMore() { clearInterval(MR.timer); MR.timer = null; MR.busyShot = false; }
+  function fmtT(t) { t = Math.max(0, Math.floor(t || 0)); return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2); }
+  function renderMore(m) {
+    stopMore(); var F = (S && S.feat) || {};
+    if (!MR.sub) {
+      var cards = [['mus', '\uD83C\uDFB5', 'Music', 'Play, search and queue songs from your SKMusic account', F.music !== false], ['pad', '\uD83C\uDFAE', 'SKBox pad', 'Use your phone as a controller for SKBox menus', F.pad !== false], ['snd', '\uD83D\uDCE4', 'Send to PC', 'Photos, files, links and text', F.files !== false], ['scr', '\uD83D\uDDA5', 'Screen', 'See your PC screen and tap on it', !!F.screen], ['pc', '\u2699', 'PC', 'Mouse mode, project mode, screen off, batteries', true]];
+      m.innerHTML = '<div class="mr-grid">' + cards.map(function (c) { return '<button class="mr-card' + (c[4] ? '' : ' off') + '" data-s="' + c[0] + '"><i>' + c[1] + '</i><b>' + c[2] + '</b><small>' + (c[4] ? c[3] : 'Turned off in SKBox') + '</small></button>'; }).join('') + '</div>';
+      each(m.querySelectorAll('[data-s]'), function (b) { b.onclick = function () { if (b.classList.contains('off')) return toast('Turn it on in SKBox: Settings > Phone companion'); MR.sub = b.dataset.s; render(); }; });
+      return;
+    }
+    m.innerHTML = '<div class="sv-head"><button class="sv-bell" id="mrBack">\u2190 More</button></div><div id="mrBody"></div>';
+    $('#mrBack').onclick = function () { MR.sub = ''; render(); };
+    ({ mus: mrMusic, pad: mrPad, snd: mrSend, scr: mrScreen, pc: mrPc })[MR.sub]($('#mrBody'));
+  }
+  // ---- music ----
+  function mrMusic(B) {
+    var GEN = ['Pop', 'Hip-Hop', 'Rock', 'Chill', 'Lofi', 'Electronic', 'Jazz', 'Anime', 'Gaming', 'Workout'];
+    B.innerHTML = '<div class="card" id="mNow"><div class="sub">Loading\u2026</div></div><div class="row"><button class="btn alt" data-m="prev">\u23EE</button><button class="btn" data-m="toggle" id="mPlay">\u23EF</button><button class="btn alt" data-m="next">\u23ED</button></div><div class="row" style="margin-top:.5rem"><button class="btn alt" data-m="vold">Vol \u2212</button><button class="btn alt" data-m="volu">Vol +</button><button class="btn alt" data-m="love">\u2665</button><button class="btn alt" data-m="shuffle">\uD83D\uDD00</button></div>'
+      + '<div class="card" style="margin-top:.9rem"><h4>Search</h4><input id="mq" placeholder="Song or artist" autocapitalize="none" autocomplete="off"><div id="mRes"></div></div><div class="card"><h4>Radio</h4><div class="sv-pl" id="mGen"></div><button class="btn alt" id="mDaily">\u2600 Daily Mix</button></div>';
+    var vol = 80;
+    function paint(r) {
+      var n = $('#mNow'); if (!n) return; if (!r || r.ok === false) { n.innerHTML = '<div class="sub">' + esc((r && r.error) || 'SKMusic is not available.') + '</div>'; return; }
+      vol = r.vol == null ? vol : r.vol; var t = r.track;
+      n.innerHTML = t ? '<div class="mr-np">' + (t.thumb ? '<img src="' + esc(t.thumb) + '">' : '<div class="mr-ph">\u266A</div>') + '<div><b>' + esc(t.title) + '</b><div class="sub">' + esc(t.artist) + (r.src ? ' \u00B7 ' + esc(r.src) : '') + '</div><div class="mr-bar"><i style="width:' + (r.d ? Math.min(100, r.t / r.d * 100) : 0) + '%"></i></div><div class="sub">' + fmtT(r.t) + ' / ' + fmtT(r.d || t.dur) + ' \u00B7 volume ' + vol + '</div></div></div>' : '<div class="sub">Nothing playing. Search below or start a radio.</div>';
+      $('#mPlay').textContent = r.playing ? '\u23F8' : '\u25B6';
+    }
+    function poll() { mApi('state').then(paint).catch(function () {}); }
+    each(B.querySelectorAll('[data-m]'), function (b) { b.onclick = function () { buzz(8); var a = b.dataset.m; (a === 'vold' ? mApi('vol', { v: vol - 10 }) : a === 'volu' ? mApi('vol', { v: vol + 10 }) : mApi(a)).then(function (r) { if (r && r.ok === false) toast(r.error || 'That did not work'); poll(); }); }; });
+    $('#mGen').innerHTML = GEN.map(function (g) { return '<span data-g="' + g + '">' + g + '</span>'; }).join('');
+    each(B.querySelectorAll('[data-g]'), function (b) { b.onclick = function () { toast(b.dataset.g + ' radio\u2026'); mApi('radio', { name: b.dataset.g }).then(function (r) { if (r && r.ok === false) toast(r.error || 'No radio'); poll(); }); }; });
+    $('#mDaily').onclick = function () { toast('Making your mix\u2026'); mApi('daily').then(function (r) { if (r && r.ok === false) toast(r.error || 'No mix yet'); poll(); }); };
+    var t0; function doSearch() { var q = $('#mq').value.trim(); if (!q) { $('#mRes').innerHTML = ''; return; } mApi('search', { q: q }).then(function (r) { var box = $('#mRes'); if (!box) return; if (!r || !r.ok) { box.innerHTML = '<div class="sub">' + esc((r && r.error) || 'Search failed') + '</div>'; return; } MR.res = r.tracks; box.innerHTML = r.tracks.map(function (t, i) { return '<div class="mr-row" data-i="' + i + '"><div style="flex:1;min-width:0"><b>' + esc(t.title) + '</b><div class="sub">' + esc(t.artist) + '</div></div><button class="btn alt" data-n="' + i + '">Next</button></div>'; }).join('') || '<div class="sub">No songs found.</div>';
+      each(box.querySelectorAll('.mr-row'), function (row) { row.onclick = function (e) { if (e.target.dataset.n != null) return; mApi('play', { queue: MR.res, start: +row.dataset.i }).then(function (r2) { if (r2 && r2.ok === false) toast(r2.error || 'Could not play'); poll(); }); }; });
+      each(box.querySelectorAll('[data-n]'), function (b) { b.onclick = function () { mApi('next_up', { track: MR.res[+b.dataset.n] }).then(function () { toast('Plays next'); }); }; }); }); }
+    $('#mq').oninput = function () { clearTimeout(t0); t0 = setTimeout(doSearch, 450); }; $('#mq').onkeydown = function (e) { if (e.key === 'Enter') { clearTimeout(t0); doSearch(); } };
+    poll(); MR.timer = setInterval(poll, 2000);
+  }
+  // ---- SKBox pad: the phone as a controller for the menus ----
+  function mrPad(B) {
+    B.innerHTML = '<div class="sub" style="margin:.2rem 0 .8rem">Moves around SKBox like a controller. Hold a direction to keep going.</div><div class="mr-shoulders"><button data-a="prev">LB</button><button data-a="guide">SK menu</button><button data-a="next">RB</button></div><div class="mr-pad"><div class="mr-dpad"><b></b><button data-a="up" data-r="1">\u25B2</button><b></b><button data-a="left" data-r="1">\u25C0</button><button data-a="ok">OK</button><button data-a="right" data-r="1">\u25B6</button><b></b><button data-a="down" data-r="1">\u25BC</button><b></b></div><div class="mr-abxy"><button class="y" data-a="opts">Y</button><button class="x" data-a="alt">X</button><button class="b" data-a="back">B</button><button class="a" data-a="ok">A</button></div></div><div class="mr-shoulders"><button data-a="start">Menu \u2630</button></div>';
+    each(B.querySelectorAll('[data-a]'), function (b) {
+      var t1, t2; function send() { buzz(8); api('/api/nav', { act: b.dataset.a }).then(function (r) { if (r && r.ok === false) toast(r.error || 'SKBox did not answer'); }); }
+      function stop() { clearTimeout(t1); clearInterval(t2); }
+      b.addEventListener('pointerdown', function (e) { e.preventDefault(); send(); if (b.dataset.r) { t1 = setTimeout(function () { t2 = setInterval(send, 130); }, 380); } });
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { b.addEventListener(ev, stop); });
+    });
+  }
+  // ---- send things to the PC ----
+  function mrSend(B) {
+    B.innerHTML = '<div class="card"><h4>Files and photos</h4><input type="file" id="fIn" multiple style="display:none"><button class="btn" id="fBtn">Choose files to send</button><div id="fList"></div><div class="sub" style="margin-top:.5rem">They land in Downloads\\From phone on the PC.</div></div><div class="card"><h4>Open a link on the PC</h4><input id="lIn" placeholder="https://\u2026" inputmode="url" autocapitalize="none"><button class="btn alt" id="lBtn">Open on PC</button></div><div class="card"><h4>Text</h4><textarea id="tIn" rows="3" placeholder="Type or paste here" style="width:100%;padding:.8rem;border-radius:.9rem;border:1px solid var(--line);background:#0e111b;color:var(--txt);font:inherit"></textarea><div class="row"><button class="btn alt" id="tCopy">Copy to PC clipboard</button><button class="btn alt" id="tType">Type it on the PC</button></div></div>';
+    $('#fBtn').onclick = function () { $('#fIn').click(); };
+    $('#fIn').onchange = function () { each(this.files, function (f) { var row = el('<div class="mr-up"><span>' + esc(f.name) + '</span><div class="mr-bar"><i style="width:0%"></i></div><small>Sending\u2026</small></div>'); $('#fList').appendChild(row); var x = new XMLHttpRequest(); x.open('POST', '/api/upload'); x.setRequestHeader('X-SK-Token', tok); x.setRequestHeader('X-Filename', encodeURIComponent(f.name));
+      x.upload.onprogress = function (e) { if (e.lengthComputable) row.querySelector('i').style.width = Math.round(e.loaded / e.total * 100) + '%'; };
+      x.onload = function () { var r = {}; try { r = JSON.parse(x.responseText); } catch (e2) {} row.querySelector('small').textContent = r.ok ? 'Sent \u2713' : (r.error || 'Failed'); if (r.ok) row.querySelector('i').style.width = '100%'; buzz(r.ok ? 20 : [60, 40, 60]); };
+      x.onerror = function () { row.querySelector('small').textContent = 'Lost the connection'; }; x.send(f); }); this.value = ''; };
+    $('#lBtn').onclick = function () { api('/api/link', { url: $('#lIn').value }).then(function (r) { toast(r.ok ? 'Opened on the PC' : (r.error || 'Could not open it')); if (r.ok) $('#lIn').value = ''; }); };
+    $('#tCopy').onclick = function () { api('/api/clip', { text: $('#tIn').value }).then(function (r) { toast(r.ok ? 'Copied to the PC clipboard' : (r.error || 'Could not copy')); }); };
+    $('#tType').onclick = function () { api('/api/clip', { text: $('#tIn').value, paste: true }).then(function (r) { toast(r.ok ? 'Typed on the PC' : (r.error || 'Could not type')); }); };
+  }
+  // ---- live view of the PC screen (off unless you turn it on in SKBox) ----
+  function mrScreen(B) {
+    B.innerHTML = '<div class="sub" style="margin-bottom:.6rem">Tap the picture to click on the PC. It shows your main screen.</div><img id="scrImg" class="mr-shot" alt=""><div class="row" style="margin-top:.6rem"><button class="btn alt" id="scrR">Left click</button></div>';
+    var right = false, last = '', img = $('#scrImg'); $('#scrR').onclick = function () { right = !right; this.textContent = right ? 'Right click' : 'Left click'; };
+    function grab() { if (MR.busyShot || MR.sub !== 'scr' || tab !== 'more') return; MR.busyShot = true; fetch('/api/shot', { headers: { 'X-SK-Token': tok } }).then(function (r) { if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || 'No picture'); }); return r.blob(); }).then(function (b) { if (last) URL.revokeObjectURL(last); last = URL.createObjectURL(b); img.src = last; }).catch(function (e) { toast(e.message || 'No picture'); }).then(function () { MR.busyShot = false; }); }
+    img.onclick = function (e) { var r = img.getBoundingClientRect(); buzz(10); api('/api/tap', { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, button: right ? 2 : 0 }).then(function (j) { if (j && j.ok === false) toast(j.error || 'Could not click'); setTimeout(grab, 250); }); };
+    grab(); MR.timer = setInterval(grab, 1300);
+  }
+  // ---- PC controls ----
+  function mrPc(B) {
+    var bat = (S && S.bat) || {}, bl = Object.keys(bat).map(function (k) { var b = bat[k]; return b.type === 1 ? 'Controller ' + (+k + 1) + ': plugged in' : (b.type === 2 || b.type === 3) ? 'Controller ' + (+k + 1) + ': battery ' + ['empty', 'low', 'medium', 'full'][b.level] : ''; }).filter(Boolean);
+    B.innerHTML = '<div class="card"><h4>Controllers</h4>' + (bl.length ? bl.map(function (x) { return '<div>' + esc(x) + '</div>'; }).join('') : '<div class="sub">No battery information right now.</div>') + '</div><div class="card"><h4>On the PC</h4><button class="btn alt" data-y="desk">' + (S && S.desk ? 'Turn mouse mode off' : 'Turn mouse mode on') + '</button><button class="btn alt" data-y="project">' + (S && S.proj ? 'Turn project mode off' : 'Turn project mode on') + '</button><button class="btn alt" data-y="screenoff">Screen off (sleep display)</button><button class="btn alt" data-y="helper">Fix the controller helper</button></div>';
+    each(B.querySelectorAll('[data-y]'), function (b) { b.onclick = function () { buzz(12); b.disabled = true; api('/api/sys', { op: b.dataset.y }).then(function (r) { toast(r && r.ok === false ? (r.error || 'That did not work') : 'Done'); api('/api/state').then(function (s2) { S = s2; if (MR.sub === 'pc' && tab === 'more') renderMore($('#main')); }); }); }; });
   }
   function sheet(a) {
     var s = el('<div class="sheet"><div><h3>' + esc(a.name) + '</h3><p>' + (S.game ? 'Another game is running.' : 'Start it on the PC.') + '</p><button class="btn" id="pl">Play</button><div class="row" style="margin-top:.6rem"><button class="btn alt" id="up">Add to Up next</button><button class="btn alt" id="pn">Play next</button></div><button class="btn alt" id="cx">Cancel</button></div></div>'); document.body.appendChild(s);

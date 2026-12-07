@@ -259,5 +259,6 @@
   window.addEventListener('gamepadconnected', e => { K.toast('Controller connected: ' + (e.gamepad.id || '').split('(')[0].trim().slice(0, 40) + (K.pads().length >= 2 && K.isMainWindow ? '  \u00B7  press L + R together on a controller to set up players' : '')); K.batRefresh(); });
   window.addEventListener('gamepaddisconnected', () => K.toast('Controller disconnected'));
   K.startPads = () => requestAnimationFrame(poll);
+  try { if (window.sk && window.sk.on) window.sk.on('companion:act', a => { if (['up', 'down', 'left', 'right', 'ok', 'back', 'alt', 'opts', 'start', 'prev', 'next'].includes(a)) { K.touch && K.touch(); document.body.classList.add('padmode'); K.act(a); } }); } catch (_) {}
   try { K.isMainWindow = !/overlay|backdrop/.test(location.pathname); if (window.sk && window.sk.on) window.sk.on('input-lock', v => { K.inputLock = !!v; }); } catch (_) {}
 })();

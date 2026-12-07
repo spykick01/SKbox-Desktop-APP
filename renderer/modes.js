@@ -5,7 +5,7 @@
   const K = window.K, { sk, S, el, esc, nav, toast, hints, focus, ensureFocus, openLayer, closeLayer, confirm, menu, osk, fileUrl } = K, U = K.ui;
   const X = (n, a) => sk.extras.do(n, a);
   K.modes = {}; K.settingsPages = K.settingsPages || {};
-  const MODES = [['classic', 'Classic', 'The original SKBox: one row of big tiles.'], ['deck', 'Deck', 'Handheld-style: a side rail, a big resume card, a tight grid and a status bar.']];
+  const MODES = [['classic', 'Classic', 'The original SKBox: one row of big tiles.'], ['deck', 'Deck', 'Handheld-style: a side rail, a big resume card, a tight grid and a status bar.'], ['switch', 'Switch', 'A centered row of square icons, a clock and battery on top, and a dock of round buttons at the bottom, like a handheld console.']];
   const modeName = () => (MODES.some(m => m[0] === S.settings.uiMode) ? S.settings.uiMode : 'classic');   // anything else (older modes) counts as Classic
   const timers = fn => { K.modeTimers = K.modeTimers || []; K.modeTimers.push(fn); return fn; };
   const dests = [['home', '\u2302', 'Home'], ['library', '\u25A6', 'Library'], ['store', '\u{1F6D2}', 'Store'], ['servers', '\u{1F5A5}', 'Servers'], ['party', '\u{1F3A7}', 'Party'], ['search', '\u{1F50D}', 'Search'], ['settings', '\u2699', 'Settings']];

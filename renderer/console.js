@@ -47,6 +47,17 @@
     hints([['L', 'Press both'], ['R', 'to join'], ['A', 'Save'], ['B', 'Cancel']]);
   };
 
+
+  // ---------------- "Switch" home mode: a dock of round buttons under the row of square icons ----------------
+  K.switchDock = function (root) {
+    const dock = el('div', 'swdock'), label = el('div', 'swlabel', ''); const items = [
+      ['\u{1F6D2}', 'Store', () => K.go('store')], ['\u{1F4F8}', 'Album', () => K.go('settings', { cat: 'shots' })], ['\u{1F3AE}', 'Controllers', () => (K.controllerSetup ? K.controllerSetup() : K.go('settings', { cat: 'controllers' }))],
+      ['\u266A', 'SKMusic', () => K.go('music')], ['\u{1F5A5}', 'Servers', () => K.go('servers')], ['\u2699', 'Settings', () => K.go('settings')], ['\u{1F319}', 'Sleep', async () => { const x = await X('sysScreenOff'); if (x && x.ok === false) say(x); }]];
+    items.forEach(([ic, name, fn]) => { const b = nav(el('button', 'swbtn', ic)); b.setAttribute('aria-label', name); b.onclick = fn; dock.appendChild(b); });
+    K.modeTimers = K.modeTimers || []; K.modeTimers.push(setInterval(() => { const c = K.current && K.current(); label.textContent = c && dock.contains(c) ? c.getAttribute('aria-label') || '' : ''; }, 150));
+    const user = (S.players || [])[0]; const who = el('div', 'swwho', user ? esc(user.nick || user.u) : ''); root.append(dock, label, who);
+  };
+
   K.settingsPages = K.settingsPages || {};
   // ---------------- Settings > Mouse mode & keyboard ----------------
   K.settingsPages.mouse = pane => {
@@ -69,26 +80,32 @@
     draw();
   };
 
-  // ---------------- Settings > Projector & screens ----------------
+  // ---------------- Settings > Project mode ----------------
   K.settingsPages.screens = pane => {
     const h = t => pane.appendChild(el('h2', '', t)), sub = t => pane.appendChild(el('div', 'sub', t));
-    const MODES = [['extend', 'Extend (both screens)'], ['external', 'Second screen only'], ['clone', 'Duplicate']];
     async function draw() {
-      pane.innerHTML = ''; h('Projector & screens');
-      sub('Keep your projector or TV switched off as a screen until SKBox opens. SKBox turns it on when it starts, shows itself there, and puts things back when it closes.');
-      const r = await X('sysProj'); if (!pane.isConnected) return; if (!r || !r.ok) return sub('Not available here.');
+      pane.innerHTML = ''; h('Project mode');
+      sub('Pick ONE screen (a projector or TV) to be the project screen. It stays switched off, not even a monitor to Windows, until SKBox opens. Then SKBox turns it on and shows itself there. Your other screens are never touched.');
+      const r = await X('sysProj', { live: true }); if (!pane.isConnected) return; if (!r || !r.ok) return sub('Not available here.');
       if (!r.win) sub('This works on Windows only.');
+      if (!r.helper) pane.appendChild(el('div', 'salert', 'The controller helper is not running, so SKBox cannot switch screens yet. Mouse mode & keyboard > Fix the controller helper may help.'));
       const set = async patch => { const x = await X('sysProjSet', { patch }); if (!x || !x.ok) say(x); draw(); };
-      pane.appendChild(toggle('Use a projector or second screen', 'Switched on only while SKBox is open', r.on, v => set({ projOn: v })));
-      pane.appendChild(cyc('When SKBox opens', 'Extend keeps your PC screen too. Second screen only turns the PC screen off while SKBox runs.', MODES, () => r.mode, v => set({ projMode: v })));
-      pane.appendChild(cyc('When SKBox closes', 'The projector stops being a screen again', [['internal', 'PC screen only'], ['keep', 'Leave it as it is']], () => r.exit, v => set({ projExit: v })));
-      pane.appendChild(row('Screens found right now', r.list.map(d => d.w + '\u00D7' + d.h + (d.primary ? ' (main)' : '')).join('  \u00B7  ') || String(r.screens), String(r.screens)));
+      pane.appendChild(toggle('Project mode', 'Turn the project screen on when SKBox opens and off when it closes', r.on, v => set({ projOn: v })));
+      const cur = r.screens.find(x => x.id === r.screen);
+      pane.appendChild(row('Project screen', r.screen ? (cur ? (cur.active ? 'On right now' : 'Off right now') : 'Not connected right now') : 'Choose which screen it is', esc(r.screenName || 'Not chosen'), () => {
+        if (!r.screens.length) return toast(r.helper ? 'No screens were found' : 'The helper is not running');
+        menu('Which screen is the project screen?', r.screens.map(x => ({ label: x.name + '  \u00B7  ' + (x.active ? 'on' : 'off') + (x.geo ? '  \u00B7  ' + x.w + '\u00D7' + x.h : '') + (x.geo && x.x === 0 && x.y === 0 ? '  \u00B7  main screen' : '') + (x.id === r.screen ? '  \u2713' : ''), fn: () => { if (x.geo && x.x === 0 && x.y === 0) return toast('That is your main screen. Pick another one.'); set({ projScreen: x.id, projScreenName: x.name }); } })).concat([{ label: 'Back', fn: () => {} }]));
+      }));
+      pane.appendChild(toggle('Start in Project mode every time', r.auto ? 'SKBox opens on the project screen whenever it starts' : 'Off: SKBox starts normally. Use the SK menu, the button below, or the Desktop shortcut to start Project mode', r.auto, v => set({ projAuto: v })));
+      pane.appendChild(cyc('When SKBox closes', 'Even if SKBox crashes, the helper still turns the project screen off', [['off', 'Turn the project screen off'], ['keep', 'Leave it on']], () => r.exit, v => set({ projExit: v })));
+      pane.appendChild(row(r.active ? 'Turn Project mode off now' : 'Turn Project mode on now', r.active ? 'Project screen is on and SKBox is showing there' : 'Switches the project screen on and moves SKBox to it', r.active ? '\u25A0' : '\u25B6', async () => { const x = await X(r.active ? 'sysProjOff' : 'sysProjNow'); if (!x || x.ok === false) say(x); else toast(r.active ? 'Project mode is off' : 'Project mode is on'); draw(); }));
+      pane.appendChild(row('Make a Desktop shortcut', 'A \u201CSKBox (Project mode)\u201D shortcut that always starts SKBox in Project mode', '\u{1F517}', async () => { const x = await X('sysProjShortcut'); if (!x || !x.ok) say(x); else toast('Shortcut made on your Desktop'); }));
       if (r.note) pane.appendChild(el('div', 'salert', esc(r.note)));
-      pane.appendChild(row('Turn it on now', 'Try it without restarting SKBox', '\u25B6', async () => { const x = await X('sysProjNow'); if (!x || !x.ok) say(x); else toast('Second screen is on'); draw(); }));
-      pane.appendChild(row('Turn it off now', 'PC screen only, like Windows key + P', '\u25A0', async () => { await X('sysProjOff'); toast('PC screen only'); draw(); }));
+      pane.appendChild(el('h3', 'autoh', 'Screens Windows can see'));
+      if (!r.screens.length) sub('None listed.'); r.screens.forEach(x => pane.appendChild(row(x.name, x.active ? 'On' + (x.geo ? ' \u00B7 ' + x.w + '\u00D7' + x.h : '') : 'Off', x.id === r.screen ? 'project screen' : '')));
       pane.appendChild(el('h3', 'autoh', 'Screen off'));
       pane.appendChild(row('Turn the screens off', 'Like the Switch\u2019s sleep mode: the picture goes dark, the PC keeps running, and any controller press wakes it', '\u{1F319}', async () => { const x = await X('sysScreenOff'); if (!x || !x.ok) say(x); }));
-      pane.appendChild(el('div', 'sub', 'If the picture ever stays dark, press Windows key + P and choose \u201CPC screen only\u201D.'));
+      pane.appendChild(el('div', 'sub', 'If a screen ever stays dark, press Windows key + P, or turn Project mode off here.'));
     }
     draw();
   };

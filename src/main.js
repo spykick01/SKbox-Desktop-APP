@@ -140,6 +140,8 @@ setInterval(async () => { try { if (!isWin || !padCount) return; (await sysmode.
 const sysmode = require('./lib/sysmode').create({ store, isWin, dir: app.getPath('userData'), screen, BrowserWindow, helper: () => helper, batteries: () => batteries, lockUI: () => lockUI(), overlayOpen: () => overlayOpen,
   toast: t => { try { notify('SKBox', t, true); } catch {} }, openOsk: rest => { try { openOverlay({ osk: { value: '', target: 'desk' } }); } catch {} },
   fixHelper: () => { try { helperInfo.build = ''; helperInfo.error = ''; try { fs.rmSync(path.join(app.getPath('userData'), 'helper'), { recursive: true, force: true }); } catch {} if (helper) { try { helper.stop(); } catch {} helper = null; } startHelper(); return { ok: true }; } catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 120) }; } },
+  cliProject: () => process.argv.includes('--project'),
+  makeShortcut: () => { try { if (!isWin) return { ok: false, error: 'Windows only.' }; const f = path.join(app.getPath('desktop'), 'SKBox (Project mode).lnk'); const ok = shell.writeShortcutLink(f, 'create', { target: process.execPath, args: '--project', description: 'Start SKBox in Project mode', icon: process.execPath, iconIndex: 0 }); return ok ? { ok: true, path: f } : { ok: false, error: 'Windows would not make the shortcut.' }; } catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 100) }; } },
   moveMain: d => { try { if (!win || win.isDestroyed() || !d) return; const k = kiosk; if (k) win.setFullScreen(false); win.setBounds({ x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height }); if (k) win.setFullScreen(true); } catch {} } });
 const winApi = { list: winList, close: winClose, min: async a => { if (helper && helper.ready) helper.minimize(String(a.h)); return { ok: true }; }, front: async a => { if (helper && helper.ready) helper.restore(String(a.h)); return { ok: true }; }, cleanup: winCleanup };
 const extras = require('./lib/extras').create({
@@ -187,7 +189,7 @@ const vault = require('./lib/vault').create({ store, dir: app.getPath('userData'
 setInterval(() => { try { vault.tick(game); } catch {} }, 60000).unref();
 const libcheck = require('./lib/libcheck');
 ipcMain.handle('extras:do', async (_e, n, a) => {
-  if (n === 'libScan') return libcheck.check(a && a.apps); n = String(n || ''); let r = await plus.run(n, a); if (r === null) r = await roms.run(n, a); if (r === null) r = await gameinfo.run(n, a); if (r === null) r = await servers.run(n, a); if (r === null) r = await vault.run(n, a); if (r === null) r = await playit.run(n, a); if (r === null) r = await appstore.run(n, a); if (r === null) r = await setupMod.run(n, a); if (r === null) r = await sysmode.run(n, a); return r !== null ? r : extras.run(n, a); });
+  if (n === 'libScan') return libcheck.check(a && a.apps); n = String(n || ''); let r = await plus.run(n, a); if (r === null) r = await roms.run(n, a); if (r === null) r = await gameinfo.run(n, a); if (r === null) r = await servers.run(n, a); if (r === null) r = await vault.run(n, a); if (r === null) r = await playit.run(n, a); if (r === null) r = await appstore.run(n, a); if (r === null) r = await setupMod.run(n, a); if (r === null) r = await sysmode.run(n, a); if (r === null && n === 'musSignIn') r = await musicSignIn(a && a.user); if (r === null) r = await skmusic.run(n, a); return r !== null ? r : extras.run(n, a); });
 // The main SKBox window must not react to the controller while the SK menu is in front.
 function lockUI() { try { if (win && !win.isDestroyed()) win.webContents.send('input-lock', !!overlayOpen || sysmode.deskOn()); if (helper && helper.ready) helper.padIn(padTest || overlayOpen); sysmode.applyDesk(); } catch {} }
 const splitArgs = s => (String(s || '').match(/"[^"]*"|\S+/g) || []).map(x => x.replace(/^"|"$/g, ''));
@@ -392,6 +394,14 @@ function backdropFade() { try { if (backdrop && !backdrop.isDestroyed()) backdro
 const helperScript = () => path.join(__dirname, 'native', 'helper.ps1').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
 // The helper is compiled ONCE into its own .exe with the C# compiler that ships with Windows (csc.exe), so it starts fast and does not depend on
 // PowerShell compiling it every time. Until that .exe exists (the very first start), or if it cannot be built, PowerShell compiles it like before.
+// A fresh launcher script is written every time, so an out-of-date helper.ps1 in the install can never be what runs.
+function runScript() {
+  try {
+    const d = path.join(app.getPath('userData'), 'helper'); fs.mkdirSync(d, { recursive: true }); const f = path.join(d, 'run.ps1');
+    fs.writeFileSync(f, "$ErrorActionPreference = 'Stop'\r\ntry {\r\n  $src = [System.IO.File]::ReadAllText('" + helperSrc().replace(/'/g, "''") + "')\r\n  Add-Type -TypeDefinition $src -Language CSharp\r\n} catch {\r\n  [Console]::Out.WriteLine('ERR helper compile failed: ' + (($_.Exception.Message) -replace '\\s+', ' '))\r\n  [Console]::Out.Flush()\r\n  exit 1\r\n}\r\n[SkHelper]::Run()\r\n");
+    return f;
+  } catch { return helperScript(); }
+}
 const helperSrc = () => path.join(path.dirname(helperScript()), 'helper.cs');
 function helperExePath() { try { const h = require('crypto').createHash('sha1').update(fs.readFileSync(helperSrc())).digest('hex').slice(0, 10); return path.join(app.getPath('userData'), 'helper', 'skbox-helper-' + h + '.exe'); } catch { return ''; } }
 function buildHelperExe() {
@@ -409,11 +419,12 @@ function buildHelperExe() {
   });
 }
 function startHelper() {
-  if (!isWin) return;
+  if (!isWin || helper) return;
   const exe = helperExePath(), have = exe && fs.existsSync(exe);
   helperInfo.mode = have ? 'program' : 'PowerShell'; helperInfo.startedAt = Date.now();
-  helper = new HelperClient({ script: helperScript(), exe: have ? exe : '' });
-  if (!have) buildHelperExe().then(() => {});   // next start uses the compiled program
+  helper = new HelperClient({ script: runScript(), exe: have ? exe : '' });
+  // First start: PowerShell runs the helper while the .exe is being built; the moment it is built, switch to it (a stuck PowerShell start is replaced, not waited for).
+  if (!have) buildHelperExe().then(p => { if (p && helper && !helper.everReady) { try { helper.stop(); } catch {} helper = null; startHelper(); } });
   helper.on('guide', (k, hwnd, pid, fsFlag) => {
     helperInfo.lastGuide = Date.now(); helperInfo.guides++; helperInfo.lastKey = k;
     fgTarget = hwnd && hwnd !== '0' && pid && pid !== process.pid ? { hwnd, pid, fs: !!fsFlag, at: Date.now() } : null;
@@ -455,7 +466,7 @@ function ensureOverlay() {
   return overlayWin;
 }
 function overlayStateObj(opts) {
-  return { game: gameState(), players: playersMeta(), apps: store.read('apps', []), settings: store.read('settings', {}), pads: padCount, music: !!(musicWin && !musicWin.isDestroyed()), opts: opts || {}, helper: !!(helper && helper.ready), covers: COVER_DIR(), stats: store.read('stats', {}), batteries, desk: sysmode.deskOn(), opaque: overlayOpaque, remote: remoteState() };
+  return { game: gameState(), players: playersMeta(), apps: store.read('apps', []), settings: store.read('settings', {}), pads: padCount, music: !!(musicWin && !musicWin.isDestroyed()), opts: opts || {}, helper: !!(helper && helper.ready), covers: COVER_DIR(), stats: store.read('stats', {}), batteries, desk: sysmode.deskOn(), proj: sysmode.projActive(), projOn: !!store.read('settings', {}).projOn, opaque: overlayOpaque, remote: remoteState() };
 }
 function openOverlay(opts) {
   setTimeout(() => lockUI(), 0);
@@ -548,17 +559,19 @@ function hideMusic(refocus) {
 }
 const MUSIC = { toggle: 'SKMusic.playPause()', next: 'SKMusic.next()', prev: 'SKMusic.prev()', daily: 'SKMusic.dailyMix()', stop: 'SKMusic.stopRadio()',
   volup: '(function(){var s=SKMusic.state();SKMusic.setVol(Math.min(100,(s.vol==null?80:s.vol)+10))})()', voldown: '(function(){var s=SKMusic.state();SKMusic.setVol(Math.max(0,(s.vol==null?80:s.vol)-10))})()' };
-ipcMain.handle('music:open', (_e, u) => { showMusic(u || 'guest'); return true; });
-ipcMain.handle('music:ensure', (_e, u) => { ensureMusic(u || 'guest'); return true; });
-ipcMain.handle('music:status', async () => {
-  if (!musicWin || musicWin.isDestroyed()) return { ready: false };
-  try { const s = await musicWin.webContents.executeJavaScript('(window.SKMusic&&SKMusic.state)?JSON.stringify(SKMusic.state()):null'); return s ? { ready: true, ...JSON.parse(s) } : { ready: false }; } catch { return { ready: false }; }
-});
-ipcMain.handle('music:cmd', async (_e, c, arg) => {
-  if (!musicWin || musicWin.isDestroyed()) return false;
-  let js = MUSIC[c]; if (c === 'radio') js = 'SKMusic.startRadio("genre",' + JSON.stringify(String(arg || '').slice(0, 30)) + ')';
-  if (!js) return false; try { await musicWin.webContents.executeJavaScript('(function(){try{' + js + '}catch(e){}})()'); return true; } catch { return false; }
-});
+// SKMusic is its own player now (src/lib/skmusic.js): same account and cloud library as the website, no website window.
+const skmusic = require('./lib/skmusic').create({ BrowserWindow, send: (c, v) => send(c, v), apiKeyOverride: () => store.read('settings', {}).musicApiKey || '' });
+ipcMain.on('skmusic:player', (_e, n, d) => { try { skmusic.onPlayerEvent(n, d); } catch {} });
+async function musicSignIn(u) {
+  u = u || musicUser; if (!u || u === 'guest') return { ok: false, error: 'Sign in with an SKchat profile first. SKMusic uses your SKchat account.' };
+  if (skmusic.isSignedIn() && skmusic.user().toLowerCase() === String(u).toLowerCase()) return { ok: true };
+  const x = readProfiles().find(y => y.meta.u === u); if (!x) return { ok: false, error: 'That profile is not signed in on this PC.' }; let p; try { p = dec(x.pw); } catch { return { ok: false, error: 'Could not read the saved sign-in.' }; }
+  musicUser = u; return skmusic.run('musLogin', { user: u, pass: p });
+}
+ipcMain.handle('music:open', async (_e, u) => { const r = await musicSignIn(u); closeOverlay(false); comeBack(); send('music:screen', r.ok ? '' : r.error); return true; });
+ipcMain.handle('music:ensure', async (_e, u) => musicSignIn(u));
+ipcMain.handle('music:status', () => skmusic.legacy.status());
+ipcMain.handle('music:cmd', async (_e, c, arg) => { if (!skmusic.isSignedIn() && musicUser) await musicSignIn(musicUser); return skmusic.legacy.cmd(c, arg); });
 ipcMain.on('guest:home', e => { if (musicWin && !musicWin.isDestroyed() && e.sender === musicWin.webContents) hideMusic(true); });
 ipcMain.on('guest:osk', (e, o) => { if (musicWin && !musicWin.isDestroyed() && e.sender === musicWin.webContents) openOverlay({ osk: { value: (o && o.value) || '', target: 'music' } }); });
 ipcMain.handle('overlay:osk-result', (_e, r) => {
@@ -662,12 +675,13 @@ setInterval(() => { try { if (win && !win.isDestroyed() && win.isVisible() && !w
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // ---- SKBox Companion: the phone remote ----
 let companion = null;
+const cset = (k, d) => { const v = store.read('settings', {})[k]; return v === undefined ? d : v === true; };
 function companionInit() {
   if (companion) return companion;
   const { Companion } = require('./lib/companion'), appsNow = () => { const a = store.read('apps', []); return (Array.isArray(a) ? a : a.apps || []).filter(x => x && x.kind !== 'bapp'); };
   companion = new Companion({
     webFile: path.join(__dirname, '..', 'renderer', 'companion', 'index.html'), hin,
-    state: () => ({ name: os.hostname(), game: game ? { id: game.id, name: game.name, startedAt: game.startedAt } : null, apps: appsNow().map(a => ({ id: a.id, name: a.name, cover: !!a.cover, kind: a.kind || '' })), queue: plus.queueList().map(q => ({ id: q.id, name: q.name })), power: store.read('settings', {}).companionPower === true, servers: store.read('settings', {}).companionServers !== false, srvCmd: store.read('settings', {}).companionServerCmd === true }),
+    state: () => ({ feat: { music: cset('companionMusic', true), pad: cset('companionPad', true), files: cset('companionFiles', true), screen: cset('companionScreen', false) }, bat: batteries, desk: sysmode.deskOn(), proj: sysmode.projActive(), name: os.hostname(), game: game ? { id: game.id, name: game.name, startedAt: game.startedAt } : null, apps: appsNow().map(a => ({ id: a.id, name: a.name, cover: !!a.cover, kind: a.kind || '' })), queue: plus.queueList().map(q => ({ id: q.id, name: q.name })), power: store.read('settings', {}).companionPower === true, servers: store.read('settings', {}).companionServers !== false, srvCmd: store.read('settings', {}).companionServerCmd === true }),
     launch: async id => { const a = appsNow().find(x => x.id === id); if (!a) return { ok: false, error: 'That app is gone.' }; if (game) return { ok: false, error: 'A game is already running.' }; return await launchApp(a); },
     close: () => closeGameResult(), menu: () => { try { toggleOverlay(); } catch {} },
     queue: async (op, id) => { if (op === 'add') return plus.queueAdd(id); if (op === 'remove') return plus.queueRemove(id); if (op === 'top') { const r = plus.queueAdd(id); if (!r.ok) return r; await plus.run('queueTop', id); return { ok: true }; } return { ok: false }; },
@@ -688,6 +702,27 @@ function companionInit() {
         default: return { ok: false, error: 'Unknown action.' };
       }
     },
+    // ---- more on the phone: music, a controller pad for SKBox's menus, files and links to the PC, a live view of the screen ----
+    music: async (op, b) => {
+      if (!cset('companionMusic', true)) return { ok: false, error: 'Music from the phone is off in SKBox (Settings > Phone companion).' };
+      const u = (playersMeta()[0] || {}).u; if (!skmusic.isSignedIn()) { const r = await musicSignIn(u); if (!r.ok) return r; }
+      const M = { state: 'musState', toggle: 'musToggle', next: 'musNext', prev: 'musPrev', love: 'musLove', daily: 'musDaily', stop: 'musStop', queue: 'musQueue', genres: 'musGenres', lib: 'musLib' };
+      if (M[op]) { const r = await skmusic.run(M[op], {}); return op === 'state' ? Object.assign({ ok: true }, skmusic.pub()) : r; }
+      if (op === 'vol') return skmusic.run('musVol', { v: +b.v }); if (op === 'seekby') return skmusic.run('musSeekBy', { d: Math.max(-60, Math.min(60, +b.d || 0)) });
+      if (op === 'shuffle') return skmusic.run('musShuffle', {}); if (op === 'loop') return skmusic.run('musLoop', {});
+      if (op === 'radio') return skmusic.run('musRadio', { name: String(b.name || '').slice(0, 40) }); if (op === 'search') return skmusic.run('musSearch', { q: String(b.q || '').slice(0, 100) });
+      if (op === 'play') return skmusic.run('musPlay', { queue: Array.isArray(b.queue) ? b.queue.slice(0, 100) : undefined, start: +b.start || 0, track: b.track, src: 'Phone' });
+      if (op === 'next_up') return skmusic.run('musPlayNext', { track: b.track }); if (op === 'jump') return skmusic.run('musJump', { idx: +b.idx });
+      return { ok: false, error: 'Unknown music action.' };
+    },
+    nav: act => { if (!cset('companionPad', true)) return { ok: false, error: 'The controller pad is off in SKBox (Settings > Phone companion).' }; try { if (act === 'guide') { toggleOverlay(); return { ok: true }; } const w = overlayOpen && overlayWin && !overlayWin.isDestroyed() ? overlayWin : win; if (w && !w.isDestroyed()) { w.webContents.send('companion:act', act); return { ok: true }; } } catch {} return { ok: false }; },
+    link: u => { if (!cset('companionFiles', true)) return { ok: false, error: 'Sending links is off in SKBox (Settings > Phone companion).' }; try { shell.openExternal(u); return { ok: true }; } catch { return { ok: false, error: 'Could not open it.' }; } },
+    clip: (t, paste) => { if (!cset('companionFiles', true)) return { ok: false, error: 'Sending text is off in SKBox (Settings > Phone companion).' }; try { require('electron').clipboard.writeText(t); if (paste && helper && helper.ready) helper.typeText(t.slice(0, 400)); return { ok: true }; } catch { return { ok: false }; } },
+    filesOn: () => cset('companionFiles', true), uploadDir: path.join(app.getPath('downloads'), 'From phone'),
+    onUpload: (name, size) => { try { notify('From your phone', name + ' (' + (size > 1048576 ? (size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(size / 1024)) + ' KB') + ') is in Downloads\\From phone', true); } catch {} },
+    screenOn: () => cset('companionScreen', false),
+    shot: async () => { if (!cset('companionScreen', false)) return null; const d = screen.getPrimaryDisplay(), src = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 960, height: Math.round(960 * d.size.height / Math.max(1, d.size.width)) } }); const x = src[0]; return x ? x.thumbnail.toJPEG(55) : null; },
+    sys: async op => { if (op === 'desk') return sysmode.run('sysDeskToggle', { on: !sysmode.deskOn() }); if (op === 'project') return sysmode.run('sysProjToggle', {}); if (op === 'screenoff') return sysmode.run('sysScreenOff', {}); if (op === 'helper') return sysmode.run('sysHelperFix', {}); return { ok: false }; },
     power: w => { if (w === 'lock') plus.lockPc(); else plus.power('sleep'); },
     coverFile: id => { const a = appsNow().find(x => x.id === id); if (!a || !a.cover) return ''; const f = path.resolve(String(a.cover).replace(/^file:\/\/\/?/i, '')); return f.startsWith(path.resolve(COVER_DIR()) + path.sep) && /\.(png|jpe?g|webp)$/i.test(f) && fs.existsSync(f) ? f : ''; },
     onChange: () => send('companion:state', companion.state())
@@ -823,6 +858,9 @@ ipcMain.on('remote:input', (e, raw) => {
     case 'p': if (mapper && cfg.padMode !== 'off') mapper.frame(m); break;
   }
 });
+let projQuitting = false;
+app.on('before-quit', e => { if (projQuitting || !sysmode.projActive()) return; e.preventDefault(); projQuitting = true; Promise.race([sysmode.projectorStop(), new Promise(r => setTimeout(r, 9000))]).then(() => app.quit(), () => app.quit()); });   // turn the project screen off before SKBox goes away
+app.on('second-instance', (_e, argv) => { try { if ((argv || []).includes('--project') && !sysmode.projActive()) sysmode.run('sysProjNow', {}); } catch {} });
 app.on('before-quit', () => { try { stopGameWatchers(game); } catch {} try { remote && remote.stop(); } catch {} try { companion && companion.stop(); } catch {} });
 
 // ================= tray, shortcuts, updates =================
@@ -853,7 +891,8 @@ app.whenReady().then(async () => {
   const st = store.read('settings', {});
   if (st.startup === undefined && (isWin || process.platform === 'darwin')) { app.setLoginItemSettings({ openAtLogin: true }); st.startup = true; store.write('settings', st); }
   if (st.takeGuide !== false) takeGuide(true);
-  try { await Promise.race([sysmode.projectorStart(), new Promise(r => setTimeout(r, 9000))]); } catch {}
+  // Project mode: the helper has to be up first, because it is what switches the project screen on
+  { const st = store.read('settings', {}); if (isWin && ((st.projOn && st.projAuto !== false) || process.argv.includes('--project'))) { startHelper(); try { await Promise.race([sysmode.projectorStart(), new Promise(r => setTimeout(r, 22000))]); } catch {} } }
   createWindow(); setupTray(); setupUpdates(); startHelper(); extras.start(); display.start();
   if (isWin && store.read('settings', {}).remoteAutoStart) setTimeout(async () => { try { await remoteInit().start(); pushRemote(); } catch {} }, 4000);
   globalShortcut.register('Control+Shift+B', comeBack);
@@ -865,5 +904,5 @@ app.whenReady().then(async () => {
   hk('Control+Alt+Shift+T', () => extras.run('taskmgr'));                                  // Task Manager
   extras.hotkeys(globalShortcut); display.hotkeys(globalShortcut);
 });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); try { helper && helper.stop(); } catch {} try { sysmode.stop(); sysmode.projectorStop(); } catch {} });
+app.on('will-quit', () => { try { skmusic.stop(); } catch {} globalShortcut.unregisterAll(); try { helper && helper.stop(); } catch {} try { sysmode.stop(); } catch {} });
 app.on('window-all-closed', () => app.quit());

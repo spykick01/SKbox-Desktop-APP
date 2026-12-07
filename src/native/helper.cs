@@ -596,6 +596,106 @@ public static class SkHelper
         list.Add(d); list.Add(u);
     }
 
+
+    // ---------------- Project mode: turn ONE chosen monitor on or off, leave all the others alone ----------------
+    [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint np, out uint nm);
+    [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref uint np, IntPtr paths, ref uint nm, IntPtr modes, IntPtr topo);
+    [DllImport("user32.dll")] static extern int SetDisplayConfig(uint np, IntPtr paths, uint nm, IntPtr modes, uint flags);
+    [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(IntPtr req);
+    const int PATHSZ = 72, MODESZ = 64;
+    class MonPath { public byte[] raw; public uint srcId, tgtId; public long adapter; public uint flags; public string name = "", devPath = ""; public bool avail; public int x, y, w, h; public bool geo; public bool Active { get { return (flags & 1) != 0; } } }
+    static List<MonPath> MonQuery(uint qdc)
+    {
+        List<MonPath> res = new List<MonPath>(); uint np, nm;
+        if (GetDisplayConfigBufferSizes(qdc, out np, out nm) != 0 || np == 0) return res;
+        IntPtr pb = Marshal.AllocHGlobal((int)np * PATHSZ), mb = Marshal.AllocHGlobal((int)Math.Max(nm, 1u) * MODESZ);
+        try
+        {
+            if (QueryDisplayConfig(qdc, ref np, pb, ref nm, mb, IntPtr.Zero) != 0) return res;
+            for (int i = 0; i < np; i++)
+            {
+                MonPath m = new MonPath(); m.raw = new byte[PATHSZ]; Marshal.Copy(new IntPtr(pb.ToInt64() + (long)i * PATHSZ), m.raw, 0, PATHSZ);
+                m.adapter = BitConverter.ToInt64(m.raw, 20); m.srcId = BitConverter.ToUInt32(m.raw, 8); m.tgtId = BitConverter.ToUInt32(m.raw, 28); m.flags = BitConverter.ToUInt32(m.raw, 68); m.avail = BitConverter.ToInt32(m.raw, 60) != 0;
+                uint si = BitConverter.ToUInt32(m.raw, 12);
+                if (m.Active && si != 0xFFFFFFFF)
+                {
+                    uint idx = (m.flags & 8) != 0 ? (si & 0xFFFF) : si;
+                    if (idx < nm) { IntPtr mp = new IntPtr(mb.ToInt64() + (long)idx * MODESZ); if (Marshal.ReadInt32(mp, 0) == 1) { m.w = Marshal.ReadInt32(mp, 16); m.h = Marshal.ReadInt32(mp, 20); m.x = Marshal.ReadInt32(mp, 28); m.y = Marshal.ReadInt32(mp, 32); m.geo = true; } }
+                }
+                MonName(m); res.Add(m);
+            }
+        }
+        finally { Marshal.FreeHGlobal(pb); Marshal.FreeHGlobal(mb); }
+        return res;
+    }
+    static void MonName(MonPath m)
+    {
+        IntPtr req = Marshal.AllocHGlobal(420);
+        try
+        {
+            Marshal.Copy(new byte[420], 0, req, 420); Marshal.WriteInt32(req, 0, 2); Marshal.WriteInt32(req, 4, 420); Marshal.WriteInt64(req, 8, m.adapter); Marshal.WriteInt32(req, 16, (int)m.tgtId);
+            if (DisplayConfigGetDeviceInfo(req) == 0) { m.name = Marshal.PtrToStringUni(new IntPtr(req.ToInt64() + 36)) ?? ""; m.devPath = Marshal.PtrToStringUni(new IntPtr(req.ToInt64() + 164)) ?? ""; }
+        }
+        catch (Exception) { }
+        finally { Marshal.FreeHGlobal(req); }
+    }
+    static string JEsc(string t) { return (t ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " "); }
+    // every screen that is plugged in (on or off), as JSON
+    static string MonList()
+    {
+        List<MonPath> all = MonQuery(1); Dictionary<string, MonPath> by = new Dictionary<string, MonPath>(); List<string> order = new List<string>();
+        foreach (MonPath m in all)
+        {
+            if (!m.avail || m.devPath.Length == 0) continue; MonPath have;
+            if (!by.TryGetValue(m.devPath, out have)) { by[m.devPath] = m; order.Add(m.devPath); } else if (m.Active && !have.Active) by[m.devPath] = m; else if (m.Active && have.Active && !have.geo && m.geo) by[m.devPath] = m;
+        }
+        StringBuilder sb = new StringBuilder("["); bool first = true;
+        foreach (string k in order)
+        {
+            MonPath m = by[k]; if (!first) sb.Append(','); first = false;
+            sb.Append("{\"id\":\"" + JEsc(m.devPath) + "\",\"name\":\"" + JEsc(m.name.Length > 0 ? m.name : "Screen") + "\",\"active\":" + (m.Active ? "true" : "false") + ",\"x\":" + m.x + ",\"y\":" + m.y + ",\"w\":" + m.w + ",\"h\":" + m.h + ",\"geo\":" + (m.geo ? "true" : "false") + "}");
+        }
+        return sb.Append("]").ToString();
+    }
+    static int MonApply(List<MonPath> paths)
+    {
+        IntPtr buf = Marshal.AllocHGlobal(paths.Count * PATHSZ);
+        try
+        {
+            for (int i = 0; i < paths.Count; i++) { byte[] r = (byte[])paths[i].raw.Clone(); for (int k = 0; k < 4; k++) { r[12 + k] = 0xFF; r[32 + k] = 0xFF; } Marshal.Copy(r, 0, new IntPtr(buf.ToInt64() + (long)i * PATHSZ), PATHSZ); }
+            uint f = 0x80 | 0x10 | 0x400;   // apply | topology supplied (Windows picks each screen's remembered mode) | allow changes
+            int rc = SetDisplayConfig((uint)paths.Count, buf, 0, IntPtr.Zero, f | 0x200);
+            if (rc != 0) rc = SetDisplayConfig((uint)paths.Count, buf, 0, IntPtr.Zero, f);
+            return rc;
+        }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
+    static string MonSet(bool on, string devPath)
+    {
+        try
+        {
+            if (devPath == null || devPath.Length == 0) return "err No screen was chosen.";
+            List<MonPath> active = MonQuery(2); List<MonPath> keep = new List<MonPath>(); MonPath target = null;
+            foreach (MonPath m in active) { if (m.devPath == devPath) { if (target == null) target = m; } else keep.Add(m); }
+            if (!on)
+            {
+                if (target == null) return "ok";                                   // already off
+                if (keep.Count == 0) return "err That is the only screen that is on, so SKBox will not turn it off.";
+                if (target.geo && target.x == 0 && target.y == 0) return "err That is your main screen, so SKBox will not turn it off. Pick a different screen.";
+                int rc = MonApply(keep); return rc == 0 ? "ok" : "err Windows said no (code " + rc + ").";
+            }
+            if (target != null) return "ok";                                       // already on
+            List<MonPath> all = MonQuery(1); HashSet<uint> usedSrc = new HashSet<uint>(); foreach (MonPath m in keep) usedSrc.Add(m.srcId);
+            MonPath pick = null;
+            foreach (MonPath m in all) { if (m.devPath != devPath || !m.avail) continue; if (!usedSrc.Contains(m.srcId)) { pick = m; break; } if (pick == null) pick = m; }
+            if (pick == null) return "err That screen is not connected or not turned on.";
+            pick.flags |= 1; pick.raw[68] = (byte)(pick.flags & 0xFF); pick.raw[69] = (byte)((pick.flags >> 8) & 0xFF); pick.raw[70] = (byte)((pick.flags >> 16) & 0xFF); pick.raw[71] = (byte)((pick.flags >> 24) & 0xFF);
+            keep.Add(pick); int rc2 = MonApply(keep); return rc2 == 0 ? "ok" : "err Windows said no (code " + rc2 + ").";
+        }
+        catch (Exception e) { return "err " + e.Message.Replace("\r", " ").Replace("\n", " "); }
+    }
+
+    static volatile string projGuard = "";
     // ---------------- screen off / on (like the Switch's sleep: the PC keeps running) ----------------
     static volatile bool screenOff = false; static DateTime screenOffAt = DateTime.MinValue;
     static void ScreenPower(bool on)
@@ -705,6 +805,9 @@ public static class SkHelper
                     else if (p[0] == "PADIN") padIn = p.Length > 1 && p[1] == "1";
                     else if (p[0] == "DESK") { bool dn = p.Length > 1 && p[1] == "1"; int sp; if (p.Length > 2 && int.TryParse(p[2], out sp)) deskSpeed = Math.Max(1, Math.Min(10, sp)); if (p.Length > 3) deskChord = p[3] != "0"; if (!dn && deskOn) DeskRelease(); deskOn = dn; Emit("DESK " + (dn ? "on" : "off")); }
                     else if (p[0] == "SCREEN" && p.Length > 1) ScreenPower(p[1] == "1");
+                    else if (p[0] == "MON") { string j; try { j = MonList(); } catch (Exception) { j = "[]"; } Emit("MONS " + j); }
+                    else if (p[0] == "MONSET" && p.Length > 2) { string rest = c.Substring(c.IndexOf(' ', c.IndexOf(' ') + 1) + 1); Emit("MONRES " + MonSet(p[1] == "1", rest)); }
+                    else if (p[0] == "PROJGUARD") { projGuard = p.Length > 1 && p[1] != "-" ? c.Substring(c.IndexOf(' ') + 1) : ""; }
                     else if (p[0] == "BATQ") { lastBat.Clear(); nextBat = DateTime.MinValue; }
                     else if (p[0] == "QUIT") quit = true;
                 }
@@ -715,5 +818,7 @@ public static class SkHelper
             if (++n % 20 == 0) { try { TickWatch(); } catch (Exception e) { Emit("ERR watch " + e.Message.Replace('\n', ' ')); } }
             Thread.Sleep(25);
         }
+        // SKBox closed or crashed while Project mode had the project screen on: turn only that screen off again
+        if (projGuard.Length > 0) { try { MonSet(false, projGuard); } catch (Exception) { } }
     }
 }
