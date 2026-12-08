@@ -26,12 +26,23 @@ function niceError(e, proto) {
   if (/certificate|SSL|TLS/i.test(m)) return 'The secure connection failed. Try plain FTP or SFTP if the host offers it.';
   return m.replace(/\s+/g, ' ').slice(0, 160) || 'The connection failed.';
 }
+const withDetail = (e, proto) => { const msg = niceError(e, proto), raw = String((e && (e.code || e.message)) || '').replace(/\s+/g, ' ').slice(0, 70); return raw && !msg.includes(raw) ? msg + ' (' + raw + ')' : msg; };
+
+// Accepts what people paste from a panel: sftp://user@host:2022/folder, ftp://host, host:2022, host. Returns the pieces it found.
+function parseAddress(text) {
+  let t = String(text || '').trim(), out = {}; if (!t) return out;
+  const m = t.match(/^([a-z][a-z0-9+.-]*):\/\//i); if (m) { const sc = m[1].toLowerCase(); out.proto = sc === 'sftp' || sc === 'ssh' ? 'sftp' : sc === 'ftps' || sc === 'ftpes' ? 'ftps' : sc === 'ftp' ? 'ftp' : undefined; t = t.slice(m[0].length); }
+  const slash = t.indexOf('/'); if (slash >= 0) { const d = t.slice(slash); if (d.length > 1) out.dir = decodeURI(d); t = t.slice(0, slash); }
+  const at = t.lastIndexOf('@'); if (at >= 0) { out.user = decodeURIComponent(t.slice(0, at).split(':')[0]); t = t.slice(at + 1); }
+  const pm = t.match(/^(\[[0-9a-f:]+\]|[^:]+):(\d{1,5})$/i); if (pm) { t = pm[1]; out.port = +pm[2]; }
+  out.host = t.replace(/^\[|\]$/g, ''); return out;
+}
 
 // ---------- one small interface over both kinds of host ----------
 async function connect(cfg) {
-  const proto = ['ftp', 'ftps', 'sftp'].includes(cfg.proto) ? cfg.proto : 'ftp';
-  const host = String(cfg.host || '').trim().replace(/^[a-z]+:\/\//i, '').replace(/[/:].*$/, ''), user = String(cfg.user || '').trim(), pass = String(cfg.pass || '');
-  const port = Math.round(+cfg.port || (proto === 'sftp' ? 22 : 21)); if (!host) throw new Error('Type the host address.'); if (!(port > 0 && port < 65536)) throw new Error('The port must be a number from 1 to 65535.');
+  const pa = parseAddress(cfg.host); const proto = ['ftp', 'ftps', 'sftp'].includes(cfg.proto) ? cfg.proto : (pa.proto || 'ftp');
+  const host = String(pa.host || '').trim(), user = String(cfg.user || pa.user || '').trim(), pass = String(cfg.pass || '');
+  const port = Math.round(+cfg.port || pa.port || (proto === 'sftp' ? 22 : 21)); if (!host) throw new Error('Type the host address.'); if (!(port > 0 && port < 65536)) throw new Error('The port must be a number from 1 to 65535.');
   if (proto === 'sftp') {
     const { Client } = require('ssh2'), conn = new Client();
     await new Promise((res, rej) => { conn.once('ready', res); conn.once('error', rej); conn.connect({ host, port, username: user, password: pass, readyTimeout: 20000, keepaliveInterval: 10000, tryKeyboard: true }); conn.on('keyboard-interactive', (n, i, l, prompts, finish) => finish(prompts.map(() => pass))); });
@@ -43,7 +54,7 @@ async function connect(cfg) {
       close() { try { conn.end(); } catch {} }, parallel: 4
     };
   }
-  const ftp = require('basic-ftp'), c = new ftp.Client(30000);
+  const ftp = require('basic-ftp'), c = new ftp.Client(15000);
   try { await c.access({ host, port, user: user || 'anonymous', password: user ? pass : 'skbox@example.com', secure: proto === 'ftps' ? true : false, secureOptions: { rejectUnauthorized: false } }); } catch (e) { try { c.close(); } catch {} throw e; }
   c.ftp.verbose = false; let tracked = null; c.trackProgress(info => { if (tracked) tracked(info.bytes); });
   return {
@@ -62,7 +73,7 @@ async function browse(cfg, dir) {
     const items = l.filter(x => okName(x.name)).sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name)).slice(0, 400).map(x => ({ name: x.name, dir: !!x.dir, size: x.size }));
     const hint = items.some(x => !x.dir && /\.jar$/i.test(x.name)) || items.some(x => !x.dir && x.name === 'server.properties');
     return { ok: true, path: start, items, looksLikeServer: hint, proto: c.proto };
-  } catch (e) { return { ok: false, error: niceError(e, cfg && cfg.proto) }; } finally { if (c) c.close(); }
+  } catch (e) { return { ok: false, error: withDetail(e, cfg && cfg.proto) }; } finally { if (c) c.close(); }
 }
 
 // list every file below `root` (breadth first, with limits so a wrong folder cannot run away)
@@ -124,4 +135,4 @@ async function pull(cfg, remoteDir, dest, opts) {
   } finally { try { c && c.close(); } catch {} }
 }
 
-module.exports = { connect, browse, pull, niceError, okName };
+module.exports = { connect, browse, pull, niceError, okName, parseAddress };

@@ -40,12 +40,15 @@
   const GRADS = { grad_dusk: ['#2b1055', '#7a3b8f', '#ff9a8b'], grad_ocean: ['#031a33', '#0a5a8a', '#38d0c9'], grad_ember: ['#1a0a0a', '#7a1f1f', '#ff9b3d'], grad_mint: ['#06201a', '#12805f', '#b8f5c9'], grad_violet: ['#0a0720', '#3d1f8a', '#c18bff'], grad_slate: ['#0d1117', '#2a3341', '#7d8aa3'] };
   const GRADN = { grad_dusk: 'Dusk Glow', grad_ocean: 'Deep Ocean', grad_ember: 'Ember', grad_mint: 'Mint Haze', grad_violet: 'Violet Night', grad_slate: 'Slate' };
   const gradUrl = k => { const c = GRADS[k]; if (!c) return ''; const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='none'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='" + c[0] + "'/><stop offset='.55' stop-color='" + c[1] + "'/><stop offset='1' stop-color='" + c[2] + "'/></linearGradient><radialGradient id='r' cx='.78' cy='.18' r='.65'><stop offset='0' stop-color='#fff' stop-opacity='.22'/><stop offset='1' stop-color='#fff' stop-opacity='0'/></radialGradient><radialGradient id='q' cx='.1' cy='.95' r='.7'><stop offset='0' stop-color='" + c[2] + "' stop-opacity='.35'/><stop offset='1' stop-color='" + c[2] + "' stop-opacity='0'/></radialGradient></defs><rect width='1600' height='900' fill='url(#g)'/><rect width='1600' height='900' fill='url(#r)'/><rect width='1600' height='900' fill='url(#q)'/></svg>"; return 'data:image/svg+xml,' + encodeURIComponent(svg); };
-  const bgUrl = k => k.startsWith('grad_') ? gradUrl(k) : 'assets/bg/' + k + '.jpg';
+  const bgUrl = k => k.startsWith('live_') ? (K.liveThumb ? K.liveThumb(k.slice(5)) : '') : k.startsWith('grad_') ? gradUrl(k) : 'assets/bg/' + k + '.jpg';
   const NEWBG = [['px_plains', 'Pixel Plains', 'pixel', '#ffffff'], ['px_night', 'Pixel Night', 'space', '#e8ecff'], ['px_nether', 'The Nether', 'campfire', '#ff9a4a'], ['px_end', 'The End', 'space', '#e3c9ff'], ['px_cave', 'Deep Cave', 'lofi', '#ffe08a'], ['px_ocean', 'Pixel Ocean', 'ocean', '#cfeeff'], ['px_snow', 'Snowy Hills', 'dream', '#ffffff'], ['px_desert', 'Desert Dusk', 'west', '#ffe3a8'],
     ['px_village', 'Village at Night', 'lofi', '#ffe9b0'], ['px_lake', 'Sunset Lake', 'dream', '#ffd9b8'], ['neb_space', 'Nebula', 'space', '#e9d8ff'],
     ['px_jungle', 'Jungle Canopy', 'forest', '#e8ffc8'], ['px_volcano', 'Volcano', 'campfire', '#ffc27a'], ['px_mushroom', 'Mushroom Island', 'dream', '#ffe0f4'], ['mesh_ribbons', 'Aurora Ribbons', 'space', '#d8fff0'], ['mesh_topo', 'Topography', 'lofi', '#bff5e6'], ['mesh_synth', 'Retro Sunset', 'neon', '#ffd0f0'],
     ['mesh_sunset', 'Sunset Glow', 'dream', '#ffd6c9'], ['mesh_ocean', 'Ocean Glow', 'ocean', '#bff3ff'], ['mesh_forest', 'Forest Glow', 'forest', '#d6ffe4'], ['mesh_candy', 'Candy Glow', 'neon', '#ffd0f0'], ['mesh_ember', 'Ember Glow', 'jazz', '#ffc27a'], ['mesh_slate', 'Slate Glow', 'lofi', '#d6deee']];
   NEWBG.forEach(([k, n, m, c]) => { BGS.push([k, n]); BGMOOD[k] = m; FXCOL[k] = c; });
+  // live (animated) backgrounds come first in the picker
+  const LIVEBG = [['aurora', 'space', '#d8fff0'], ['nebula', 'space', '#e9d8ff'], ['warp', 'space', '#cfe0ff'], ['waves', 'dream', '#ffd6c0'], ['bokeh', 'dream', '#ffd0f0'], ['grid', 'neon', '#ffc0f0'], ['rain', 'lofi', '#bcd6ff'], ['fireflies', 'forest', '#eaffb0'], ['embers', 'campfire', '#ffb070'], ['snow', 'lofi', '#ffffff'], ['lava', 'jazz', '#ffc27a'], ['code', 'neon', '#b8ffd0']];
+  BGS.splice(1, 0, ...LIVEBG.map(([n]) => ['live_' + n, (K.liveNames && K.liveNames[n]) || n])); LIVEBG.forEach(([n, m, c]) => { BGMOOD['live_' + n] = m; FXCOL['live_' + n] = c; });
   Object.assign(GRADS, { grad_rose: ['#2a0a1a', '#a02060', '#ffb3c8'], grad_gold: ['#1a1206', '#8a6a12', '#ffe28a'], grad_ice: ['#061a2a', '#2a7ab0', '#e0f6ff'], grad_lime: ['#0a1a06', '#4a8a1a', '#e6ff8a'], grad_plum: ['#1a0620', '#6a1f7a', '#ff9bd6'], grad_coal: ['#050505', '#1a1a22', '#3a3a4a'], grad_sky: ['#0a1a4a', '#3a7be0', '#bfe3ff'], grad_peach: ['#3a1a1a', '#e0705a', '#ffe2b8'] });
   Object.assign(GRADN, { grad_rose: 'Rose', grad_gold: 'Gold Rush', grad_ice: 'Glacier', grad_lime: 'Lime Zest', grad_plum: 'Plum', grad_coal: 'Coal', grad_sky: 'Clear Sky', grad_peach: 'Peach' });
   Object.assign(BGMOOD, { grad_rose: 'dream', grad_gold: 'jazz', grad_ice: 'ocean', grad_lime: 'forest', grad_plum: 'neon', grad_coal: 'lofi', grad_sky: 'dream', grad_peach: 'west' });
@@ -143,7 +146,8 @@
   }
   function applyWall() {
     const b = S.settings.bg || 'dynamic'; let url = '';
-    if (b.startsWith('file:')) url = fileUrl(b.slice(5)); else if (b !== 'dynamic') url = bgUrl(b);
+    if (window.K.setLive) window.K.setLive(b.startsWith('live_') ? b.slice(5) : '', { fps: S.settings.liveFps === 60 ? 60 : 30 });
+    if (b.startsWith('file:')) url = fileUrl(b.slice(5)); else if (b.startsWith('live_')) url = ''; else if (b !== 'dynamic') url = bgUrl(b);
     window.K.setWall(url); const fx = $('#fx'); if (fx) fx.style.setProperty('--fx', FXCOL[b] || FXCOL.dynamic);
   }
   function setBgChoice(key) {
@@ -651,6 +655,7 @@
 
   // ---------- settings ----------
   const NEWS = [
+    ['Live backgrounds, eight more themes, Project mode fixes', 'Twelve animated backgrounds (Settings > Backgrounds > Live), eight more themes, an SFTP host box that understands sftp://host:2022, and Project mode that tries three ways to switch the screen and tells you what Windows said.'],
     ['SKMusic built in, Project mode, new themes, Switch mode, phone More tab', 'SKMusic is its own app with your SKchat account and library, controller-first, lyrics, radios and a Daily Mix. Project mode turns one chosen screen on only while SKBox is open. Seven new themes (Joy-Con, Aqua Gloss, Midnight Arcade, Blueprint, Noir Film, Console Green, Wave). Switch mode for Home. The phone gets Music, a controller pad, Send to PC and a live screen view. Settings no longer jumps sections at the end of a long page.'],
     ['Import from a host, servers on any drive, mouse mode, projector, controller setup', 'Import a server straight from your host over FTP or SFTP. Choose the drive for every server (and move servers between drives). Projector mode switches the extra screen on only while SKBox is open. Mouse mode turns the controller into a mouse and keyboard. Controller setup assigns players with L + R like a Switch, and batteries show next to the players. The SK menu has Mouse mode and Screen off.'],
     ['Server Doctor, templates, My looks, Library health', 'Servers have a Doctor tab that explains crashes and fixes the common ones, shareable templates, and TPS. Themes: save your own looks, plus Redstone, Tokyo Neon, Deep Sea and six new backgrounds. The SK menu has a Games tab, Remote play shows a QR code and recent connections, and Settings > Library health finds missing and duplicate games.'],
@@ -777,10 +782,11 @@
       if (!S.apps.length) pane.appendChild(el('div', 'sub', 'No apps yet.'));
     } else if (id === 'cozy') {
       h('Backgrounds & sound'); sub('Pick a wallpaper. The music and sounds are made inside SKBox, so they work offline.');
+      pane.appendChild(toggle('Smoother live backgrounds', 'Draws live backgrounds at 60 frames per second instead of 30. Looks nicer, uses a little more of the graphics card.', S.settings.liveFps === 60, v => { S.settings.liveFps = v ? 60 : 30; saveSettings(); window.K.setLiveFps && window.K.setLiveFps(S.settings.liveFps); }));
       const grid = el('div', 'bgrid'), cur = S.settings.bg || 'dynamic';
       let lastGrp = '';
       BGS.forEach(([key, name]) => {
-        const grp = key === 'dynamic' ? '' : key.startsWith('px_') ? 'Pixel worlds' : (key.startsWith('mesh_') || key.startsWith('neb_')) ? 'Soft glow' : key.startsWith('grad_') ? 'Gradients' : 'Scenes';
+        const grp = key === 'dynamic' ? '' : key.startsWith('live_') ? 'Live (animated)' : key.startsWith('px_') ? 'Pixel worlds' : (key.startsWith('mesh_') || key.startsWith('neb_')) ? 'Soft glow' : key.startsWith('grad_') ? 'Gradients' : 'Scenes';
         if (grp !== lastGrp && grp) { const gh = el('div', 'bggrp', esc(grp)); grid.appendChild(gh); } lastGrp = grp;
         const b = nav(el('button', 'bgt' + (key === 'dynamic' ? ' dyn' : '') + (cur === key ? ' sel' : ''), key === 'dynamic' ? 'Dynamic<br>(follows the app you pick)' : '<small>' + esc(name) + '</small>'));
         if (key !== 'dynamic') b.style.backgroundImage = 'url("' + bgUrl(key) + '")';

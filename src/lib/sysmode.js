@@ -28,7 +28,8 @@ function create(ctx) {
   // ---------------- Project mode ----------------
   // One chosen screen (a projector, a TV ...) is switched ON while SKBox is open and OFF again afterwards. Every other screen is left exactly as it is.
   // The turning on and off is done by the native helper through the Windows display-config API; if SKBox crashes the helper still turns it off.
-  let projActive = false, projId = '', projGeo = null, projNote = '', projBusy = false;
+  let projActive = false, projId = '', projGeo = null, projNote = '', projBusy = false, projLast = '';
+  const note = t => { projLast = new Date().toLocaleTimeString() + '  ' + t; try { require('fs').appendFileSync(path.join(ctx.dir, 'project-mode.log'), new Date().toISOString() + '  ' + t + '\n'); } catch {} };
   async function helperReady(ms) { for (let t = 0; t < (ms || 10000); t += 250) { const h = helper(); if (h && h.ready) return h; await wait(250); } return null; }
   const nameOf = m => (m && m.name) || 'Screen';
   async function projectorStart(force) {
@@ -42,8 +43,9 @@ function create(ctx) {
       let mons = await h.monitors(); if (!mons) { projNote = 'Windows did not list the screens.'; return { ok: false, error: projNote }; }
       let m = mons.find(x => x.id === s.projScreen);
       if (!m) { projNote = (s.projScreenName || 'The project screen') + ' is not connected. Check the cable and that it is switched on.'; return { ok: false, error: projNote }; }
+      if (m.active) note(nameOf(m) + ' was already on, so nothing to switch on');
       if (!m.active) {
-        const r = await h.monitorSet(true, m.id); if (!r.ok) { projNote = 'Could not turn on ' + nameOf(m) + ': ' + r.error; return { ok: false, error: projNote }; }
+        const r = await h.monitorSet(true, m.id); note('turn ON ' + nameOf(m) + ': ' + (r.ok ? 'worked (' + (r.how || '') + ')' : r.error)); if (!r.ok) { projNote = 'Could not turn on ' + nameOf(m) + ': ' + r.error; return { ok: false, error: projNote }; }
         await wait(2500); mons = (await h.monitors()) || mons; m = mons.find(x => x.id === s.projScreen) || m;
       }
       projId = m.id; projGeo = m.geo ? { x: m.x, y: m.y, w: m.w, h: m.h } : null; projActive = true; projNote = ''; h.projGuard(m.id);
@@ -53,7 +55,7 @@ function create(ctx) {
   async function projectorStop() {   // used on quit too, so it waits for Windows
     if (!projActive) return false; projActive = false; const id = projId, h = helper(); projGeo = null;
     if (!h || !h.ready) return false;
-    if ((S().projExit || 'off') === 'off') { const r = await h.monitorSet(false, id, 9000); h.projGuard(null); return !!r.ok; }
+    if ((S().projExit || 'off') === 'off') { const r = await h.monitorSet(false, id, 12000); note('turn OFF: ' + (r.ok ? 'worked (' + (r.how || '') + ')' : r.error)); if (!r.ok) projNote = 'The project screen could not be switched off: ' + r.error; h.projGuard(null); return !!r.ok; }
     h.projGuard(null); return false;
   }
   // the Electron display that is the project screen
@@ -68,7 +70,7 @@ function create(ctx) {
   async function projInfo(live) {
     const s = S(), h = helper(); let screens = null;
     if (live && h && h.ready) screens = await h.monitors(6000);
-    return { ok: true, win: !!ctx.isWin, helper: !!(h && h.ready), on: !!s.projOn, screen: s.projScreen || '', screenName: s.projScreenName || '', auto: s.projAuto !== false, exit: s.projExit || 'off', active: projActive, note: projNote, screens: screens || [] };
+    return { ok: true, win: !!ctx.isWin, helper: !!(h && h.ready), on: !!s.projOn, screen: s.projScreen || '', screenName: s.projScreenName || '', auto: s.projAuto !== false, exit: s.projExit || 'off', active: projActive, note: projNote, last: projLast, screens: screens || [] };
   }
 
   // ---------------- desktop mode (controller = mouse + keyboard) ----------------
@@ -112,7 +114,7 @@ function create(ctx) {
       case 'sysProj': return await projInfo(!!(a && a.live));
       case 'sysProjSet': { const s = S(), p = (a && a.patch) || {}; if (p.projOn !== undefined) s.projOn = !!p.projOn; if (typeof p.projScreen === 'string') { s.projScreen = p.projScreen.slice(0, 300); s.projScreenName = String(p.projScreenName || '').slice(0, 80); } if (p.projAuto !== undefined) s.projAuto = !!p.projAuto; if (['off', 'keep'].includes(p.projExit)) s.projExit = p.projExit; ctx.store.write('settings', s); return await projInfo(false); }
       case 'sysProjNow': { const r = await projectorStart(true); const d = targetDisplay(); if (r.ok && d && ctx.moveMain) ctx.moveMain(d); return Object.assign(await projInfo(false), { ok: !!r.ok, error: r.error }); }
-      case 'sysProjOff': { await projectorStop(); if (ctx.moveMain) ctx.moveMain(ctx.screen.getPrimaryDisplay()); return await projInfo(false); }
+      case 'sysProjOff': { if (!projActive && S().projScreen && helper() && helper().ready) { const r0 = await helper().monitorSet(false, S().projScreen, 12000); note('turn OFF (manual): ' + (r0.ok ? 'worked (' + (r0.how || '') + ')' : r0.error)); if (!r0.ok) projNote = r0.error; else projNote = ''; } else await projectorStop(); if (ctx.moveMain) ctx.moveMain(ctx.screen.getPrimaryDisplay()); return await projInfo(false); }
       case 'sysProjToggle': return run(projActive ? 'sysProjOff' : 'sysProjNow');
       case 'sysProjShortcut': return ctx.makeShortcut ? ctx.makeShortcut() : { ok: false, error: 'Not available here.' };
       case 'sysDesk': return { ok: true, on: deskWanted, speed: speed(), chord: S().deskChord !== false, auto: S().deskAutoOff !== false, helper: !!(helper() && helper().ready) };
@@ -126,7 +128,7 @@ function create(ctx) {
   }
 
   return {
-    run, projectorStart, projectorStop, targetDisplay, projToggle: () => run('sysProjToggle'), deskSet, deskOn, applyDesk, btBatteries, projActive: () => projActive,
+    run, projectorStart, projectorStop, targetDisplay, projToggle: () => run('sysProjToggle'), deskSet, deskOn, applyDesk, btBatteries, projActive: () => projActive, projLast: () => projLast,
     onHelperReady() { applyDesk(); },
     onHelperEvent(kind, arg, rest) {
       if (kind === 'toggle') { const h = helper(); deskSet(!deskWanted); return; }

@@ -101,6 +101,7 @@
       pane.appendChild(row(r.active ? 'Turn Project mode off now' : 'Turn Project mode on now', r.active ? 'Project screen is on and SKBox is showing there' : 'Switches the project screen on and moves SKBox to it', r.active ? '\u25A0' : '\u25B6', async () => { const x = await X(r.active ? 'sysProjOff' : 'sysProjNow'); if (!x || x.ok === false) say(x); else toast(r.active ? 'Project mode is off' : 'Project mode is on'); draw(); }));
       pane.appendChild(row('Make a Desktop shortcut', 'A \u201CSKBox (Project mode)\u201D shortcut that always starts SKBox in Project mode', '\u{1F517}', async () => { const x = await X('sysProjShortcut'); if (!x || !x.ok) say(x); else toast('Shortcut made on your Desktop'); }));
       if (r.note) pane.appendChild(el('div', 'salert', esc(r.note)));
+      if (r.last) pane.appendChild(row('Last thing Windows said', 'Paste this if Project mode does not switch the screen. A, B or C is which method worked.', esc(r.last.length > 60 ? r.last.slice(0, 60) + '\u2026' : r.last), () => { try { navigator.clipboard.writeText(r.last); toast('Copied'); } catch (_) { toast(r.last); } }));
       pane.appendChild(el('h3', 'autoh', 'Screens Windows can see'));
       if (!r.screens.length) sub('None listed.'); r.screens.forEach(x => pane.appendChild(row(x.name, x.active ? 'On' + (x.geo ? ' \u00B7 ' + x.w + '\u00D7' + x.h : '') : 'Off', x.id === r.screen ? 'project screen' : '')));
       pane.appendChild(el('h3', 'autoh', 'Screen off'));

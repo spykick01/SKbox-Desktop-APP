@@ -603,6 +603,7 @@ public static class SkHelper
     [DllImport("user32.dll")] static extern int SetDisplayConfig(uint np, IntPtr paths, uint nm, IntPtr modes, uint flags);
     [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(IntPtr req);
     const int PATHSZ = 72, MODESZ = 64;
+    static byte[] qModes = new byte[0]; static uint qModeCount = 0;
     class MonPath { public byte[] raw; public uint srcId, tgtId; public long adapter; public uint flags; public string name = "", devPath = ""; public bool avail; public int x, y, w, h; public bool geo; public bool Active { get { return (flags & 1) != 0; } } }
     static List<MonPath> MonQuery(uint qdc)
     {
@@ -612,6 +613,7 @@ public static class SkHelper
         try
         {
             if (QueryDisplayConfig(qdc, ref np, pb, ref nm, mb, IntPtr.Zero) != 0) return res;
+            if (qdc == 2) { qModes = new byte[nm * MODESZ]; if (nm > 0) Marshal.Copy(mb, qModes, 0, (int)(nm * MODESZ)); qModeCount = nm; }
             for (int i = 0; i < np; i++)
             {
                 MonPath m = new MonPath(); m.raw = new byte[PATHSZ]; Marshal.Copy(new IntPtr(pb.ToInt64() + (long)i * PATHSZ), m.raw, 0, PATHSZ);
@@ -670,27 +672,77 @@ public static class SkHelper
         }
         finally { Marshal.FreeHGlobal(buf); }
     }
+    // keep the original mode list and just apply the paths we give (the way saved-layout tools do it)
+    static int MonApplySupplied(List<MonPath> paths, byte[] modes, uint nm)
+    {
+        IntPtr pb = Marshal.AllocHGlobal(Math.Max(1, paths.Count) * PATHSZ), mb = Marshal.AllocHGlobal(Math.Max(1, modes.Length));
+        try
+        {
+            for (int i = 0; i < paths.Count; i++) Marshal.Copy(paths[i].raw, 0, new IntPtr(pb.ToInt64() + (long)i * PATHSZ), PATHSZ);
+            if (modes.Length > 0) Marshal.Copy(modes, 0, mb, modes.Length);
+            uint f = 0x80 | 0x20 | 0x400;   // apply | use what we supply | allow changes
+            int rc = SetDisplayConfig((uint)paths.Count, pb, nm, mb, f | 0x200);
+            if (rc != 0) rc = SetDisplayConfig((uint)paths.Count, pb, nm, mb, f);
+            return rc;
+        }
+        finally { Marshal.FreeHGlobal(pb); Marshal.FreeHGlobal(mb); }
+    }
+    static bool MonIsActive(string devPath, int tries)
+    {
+        for (int i = 0; i < tries; i++)
+        {
+            foreach (MonPath m in MonQuery(2)) if (m.devPath == devPath) return true;
+            if (i + 1 < tries) Thread.Sleep(600);
+        }
+        return false;
+    }
+    static void SetFlag(MonPath m, uint f, bool on) { m.flags = on ? (m.flags | f) : (m.flags & ~f); m.raw[68] = (byte)(m.flags & 0xFF); m.raw[69] = (byte)((m.flags >> 8) & 0xFF); m.raw[70] = (byte)((m.flags >> 16) & 0xFF); m.raw[71] = (byte)((m.flags >> 24) & 0xFF); }
+    // turns exactly one screen on or off. Tries several ways Windows accepts, checks the result each time, and says which one worked (or what each answered).
     static string MonSet(bool on, string devPath)
     {
         try
         {
             if (devPath == null || devPath.Length == 0) return "err No screen was chosen.";
-            List<MonPath> active = MonQuery(2); List<MonPath> keep = new List<MonPath>(); MonPath target = null;
+            List<MonPath> active = MonQuery(2); byte[] modes = qModes; uint nm = qModeCount; List<MonPath> keep = new List<MonPath>(); MonPath target = null;
             foreach (MonPath m in active) { if (m.devPath == devPath) { if (target == null) target = m; } else keep.Add(m); }
+            StringBuilder log = new StringBuilder();
             if (!on)
             {
-                if (target == null) return "ok";                                   // already off
+                if (target == null) return "ok already off";
                 if (keep.Count == 0) return "err That is the only screen that is on, so SKBox will not turn it off.";
                 if (target.geo && target.x == 0 && target.y == 0) return "err That is your main screen, so SKBox will not turn it off. Pick a different screen.";
-                int rc = MonApply(keep); return rc == 0 ? "ok" : "err Windows said no (code " + rc + ").";
+                // 1) topology only: the remaining screens, Windows picks their modes
+                int rc1 = MonApply(keep); log.Append("A=" + rc1 + " ");
+                if (rc1 == 0 && !MonIsActive(devPath, 4)) return "ok A";
+                // 2) the remaining screens with their exact current modes
+                if (MonIsActive(devPath, 1)) { int rc2 = MonApplySupplied(keep, modes, nm); log.Append("B=" + rc2 + " "); if (rc2 == 0 && !MonIsActive(devPath, 4)) return "ok B"; }
+                // 3) every path as it is, with only this one switched to inactive
+                if (MonIsActive(devPath, 1))
+                {
+                    List<MonPath> all2 = MonQuery(2); byte[] modes2 = qModes; uint nm2 = qModeCount; foreach (MonPath m in all2) if (m.devPath == devPath) SetFlag(m, 1, false);
+                    int rc3 = MonApplySupplied(all2, modes2, nm2); log.Append("C=" + rc3 + " "); if (rc3 == 0 && !MonIsActive(devPath, 4)) return "ok C";
+                }
+                return "err Windows would not switch that screen off (" + log.ToString().Trim() + "). Is it the one you picked, and does Windows + P still show it?";
             }
-            if (target != null) return "ok";                                       // already on
+            if (target != null) return "ok already on";
             List<MonPath> all = MonQuery(1); HashSet<uint> usedSrc = new HashSet<uint>(); foreach (MonPath m in keep) usedSrc.Add(m.srcId);
-            MonPath pick = null;
-            foreach (MonPath m in all) { if (m.devPath != devPath || !m.avail) continue; if (!usedSrc.Contains(m.srcId)) { pick = m; break; } if (pick == null) pick = m; }
+            MonPath pick = null; int connectedOthers = 0, activeOthers = 0; HashSet<string> seen = new HashSet<string>();
+            foreach (MonPath m in all)
+            {
+                if (m.avail && m.devPath.Length > 0 && m.devPath != devPath && seen.Add(m.devPath)) { connectedOthers++; foreach (MonPath k in keep) if (k.devPath == m.devPath) { activeOthers++; break; } }
+                if (m.devPath != devPath || !m.avail) continue; if (!usedSrc.Contains(m.srcId)) { pick = m; break; } if (pick == null) pick = m;
+            }
             if (pick == null) return "err That screen is not connected or not turned on.";
-            pick.flags |= 1; pick.raw[68] = (byte)(pick.flags & 0xFF); pick.raw[69] = (byte)((pick.flags >> 8) & 0xFF); pick.raw[70] = (byte)((pick.flags >> 16) & 0xFF); pick.raw[71] = (byte)((pick.flags >> 24) & 0xFF);
-            keep.Add(pick); int rc2 = MonApply(keep); return rc2 == 0 ? "ok" : "err Windows said no (code " + rc2 + ").";
+            SetFlag(pick, 1, true); List<MonPath> plus = new List<MonPath>(keep); plus.Add(pick);
+            int e1 = MonApply(plus); log.Append("A=" + e1 + " ");
+            if (e1 == 0 && MonIsActive(devPath, 5)) return "ok A";
+            // every other screen is already on, so "extend" can only add this one
+            if (connectedOthers == activeOthers)
+            {
+                int e2 = SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, 0x80 | 0x4 | 0x400); log.Append("B=" + e2 + " ");
+                if (e2 == 0 && MonIsActive(devPath, 5)) return "ok B";
+            }
+            return "err Windows would not switch that screen on (" + log.ToString().Trim() + "). Check that it is plugged in and powered, and that it shows in Windows display settings.";
         }
         catch (Exception e) { return "err " + e.Message.Replace("\r", " ").Replace("\n", " "); }
     }

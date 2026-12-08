@@ -513,3 +513,9 @@ body.m-switch .home .info p.desc{display:none}
 .swbtn.focus{transform:scale(1.2);box-shadow:0 0 0 4px color-mix(in srgb,var(--a) 70%,transparent),0 8px 22px rgba(0,0,0,.4);border-color:var(--a)}
 .swlabel{position:fixed;left:0;right:0;bottom:7.5rem;text-align:center;font-weight:700;color:var(--dim);z-index:5;min-height:1.2rem;pointer-events:none}
 .swwho{position:fixed;left:1.6rem;top:5.4rem;font-weight:700;color:var(--dim);z-index:2}
+
+/* ---- live backgrounds ---- */
+#livebg{position:fixed;inset:0;width:100%;height:100%;display:none;z-index:0;pointer-events:none}
+body.hasLive #livebg{display:block}
+body.hasLive .bg{opacity:0!important}
+body.hasLive #shade{background:rgba(0,0,0,.12)!important}
