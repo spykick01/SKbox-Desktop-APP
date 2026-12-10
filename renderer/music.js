@@ -7,7 +7,7 @@
   const X = (n, a) => sk.extras.do(n, a), say = r => toast((r && r.error) || 'That did not work');
   const ns = n => n + (n === 1 ? ' song' : ' songs');
   const fmt = s => { s = Math.max(0, Math.floor(+s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
-  const TABS = [['home', 'Home'], ['search', 'Search'], ['library', 'Library'], ['radio', 'Radio'], ['playing', 'Now playing']];
+  const TABS = [['home', 'Home', '\u2302'], ['search', 'Search', '\u{1F50D}'], ['library', 'Library', '\u{1F4DA}'], ['radio', 'Radio', '\u{1F4FB}'], ['playing', 'Now playing', '\u25B6']];
   const COLORS = ['#ff5fa2,#ff9a5f', '#f59e0b,#ef4444', '#ef4444,#7f1d1d', '#6366f1,#0f172a', '#22d3ee,#1e3a8a', '#a78bfa,#4c1d95', '#34d399,#064e3b', '#f472b6,#831843', '#fbbf24,#78350f', '#60a5fa,#1e293b', '#fb7185,#4c0519', '#2dd4bf,#134e4a'];
   const activeUser = () => { const p = (S.players || [])[S.active] || (S.players || [])[0]; return p && p.u; };
   let np = { ok: false }, onState = null, lib = null, lastTab = 'home', lastSearch = { q: '', tracks: [], next: '', busy: false };
@@ -17,10 +17,19 @@
 
   K.screens.music = async function (root, d) {
     d = d || {}; let tab = d.tab || lastTab, view = null, lyr = { id: '', lines: [], synced: false }, npPane = 'lyrics', tickers = [];
-    root.innerHTML = '<div class="page mus"><div class="mus-top"><div class="mus-logo">\u266A SKMusic</div><div class="mus-tabs"></div><div class="mus-user"></div></div><div class="mus-body"></div><div class="mus-mini"></div></div>';
-    const $ = s => root.querySelector(s), tabsE = $('.mus-tabs'), body = $('.mus-body'), mini = $('.mus-mini'); body.dataset.ngroup = 'body'; tabsE.dataset.ngroup = 'tabs';
+    root.innerHTML = '<div class="page mus"><aside class="mus-side"><div class="mus-logo">SK<b>Music</b></div><div class="mus-tabs"></div><div class="mus-user"></div></aside><main class="mus-main"><div class="mus-body"></div></main><div class="mus-mini"></div></div>';
+    const $ = s => root.querySelector(s), tabsE = $('.mus-tabs'), body = $('.mus-body'), mini = $('.mus-mini'), musEl = $('.mus'); body.dataset.ngroup = 'body'; tabsE.dataset.ngroup = 'tabs'; mini.dataset.ngroup = 'mini';
     const tabBtn = {};
-    TABS.forEach(([id, label]) => { const b = nav(el('button', 'mus-tab', label)); b.dataset.tab = id; b.onclick = () => show(id); tabBtn[id] = b; tabsE.appendChild(b); });
+    TABS.forEach(([id, label, ic]) => { const b = nav(el('button', 'mus-tab', '<i>' + ic + '</i><span>' + label + '</span>')); b.dataset.tab = id; b.onclick = () => show(id); tabBtn[id] = b; tabsE.appendChild(b); });
+    // the whole screen takes its color from the album art of the song that is playing
+    const accents = {}; let accFor = '';
+    function accent(t) {
+      const url = t && t.thumb; if (!url) { musEl.style.removeProperty('--ma'); accFor = ''; return; } if (accFor === url) return; accFor = url;
+      if (accents[url]) { musEl.style.setProperty('--ma', accents[url]); return; }
+      const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => { try { const c = document.createElement('canvas'); c.width = c.height = 16; const x = c.getContext('2d'); x.drawImage(im, 0, 0, 16, 16); const d = x.getImageData(0, 0, 16, 16).data; let r = 0, g = 0, b = 0, w = 0; for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]), sat = mx ? (mx - mn) / mx : 0, wt = .05 + sat * sat * 3 + (mx > 40 ? .1 : 0); r += d[i] * wt; g += d[i + 1] * wt; b += d[i + 2] * wt; w += wt; }
+        r /= w; g /= w; b /= w; const mx = Math.max(r, g, b) / 255, mn = Math.min(r, g, b) / 255; let hh = 0, l = (mx + mn) / 2, ss = mx === mn ? 0 : (l > .5 ? (mx - mn) / (2 - mx - mn) : (mx - mn) / (mx + mn)); const dd = mx - mn; if (dd) { hh = mx === r / 255 ? ((g - b) / 255 / dd + (g < b ? 6 : 0)) : mx === g / 255 ? ((b - r) / 255 / dd + 2) : ((r - g) / 255 / dd + 4); hh *= 60; }
+        const col = 'hsl(' + Math.round(hh) + ',' + Math.round(Math.max(55, Math.min(90, ss * 100 + 25))) + '%,' + Math.round(Math.max(52, Math.min(66, l * 100 + 14))) + '%)'; accents[url] = col; if (accFor === url) musEl.style.setProperty('--ma', col); } catch (_) {} }; im.src = url;
+    }
     const cycle = a => { const i = TABS.findIndex(x => x[0] === tab), j = (i + (a === 'next' ? 1 : -1) + TABS.length) % TABS.length; show(TABS[j][0]); };
     S.bumper = cycle; S.startFn = () => show('playing'); S.backFn = () => { if (view) { view = null; show(tab); } else K.go('home'); };
     const hint = () => hints([['A', 'Select'], ['B', 'Back'], ['X', 'Play / pause'], ['Y', 'Options'], ['L', 'Tabs'], ['R', 'Tabs']]);
@@ -58,7 +67,7 @@
       items.push({ label: 'Cancel', fn: () => {} }); menu(t.title.slice(0, 60), items);
     }
     function songRow(t, list, i, src, extra) {
-      const r = mk(el('button', 'mus-row', art(t, 'mus-th') + '<div class="mus-rt"><b>' + esc(t.title) + '</b><small>' + esc(t.artist) + '</small></div><div class="mus-rd">' + (isLoved(t) ? '<span class="mus-heart">\u2665</span> ' : '') + (t.dur ? fmt(t.dur) : '') + '</div>'), () => songMenu(t, Object.assign({ list, i, src }, extra || {})));
+      const r = mk(el('button', 'mus-row', art(t, 'mus-th') + '<div class="mus-rt"><b>' + (np.track && np.track.id === t.id ? '<span class="mus-eq' + (np.playing ? '' : ' off') + '"><i></i><i></i><i></i></span>' : '') + esc(t.title) + '</b><small>' + esc(t.artist) + '</small></div><div class="mus-rd">' + (isLoved(t) ? '<span class="mus-heart">\u2665</span> ' : '') + (t.dur ? fmt(t.dur) : '') + '</div>'), () => songMenu(t, Object.assign({ list, i, src }, extra || {})));
       if (np.track && np.track.id === t.id) r.classList.add('now');
       r.onclick = () => playList(list, i, src); return r;
     }
@@ -79,9 +88,10 @@
     }
     async function drawHome() {
       await ensureLib(true); if (!lib) { note('Could not load your music. Check your internet.'); return; }
-      const top = el('div', 'mus-hero'); body.appendChild(top);
-      const mix = mk(el('button', 'mus-herobtn', '<span>\u2600</span><div><b>Daily Mix</b><small>A shuffled mix from songs you love and play</small></div>')); mix.onclick = async () => { toast('Making your mix\u2026'); const r = await X('musDaily'); if (!r || !r.ok) say(r); };
-      const lv = mk(el('button', 'mus-herobtn alt', '<span>\u2665</span><div><b>Shuffle loved songs</b><small>' + (lib.loved || []).length + ' songs</small></div>')); lv.onclick = () => (lib.loved || []).length ? playList(lib.loved, 0, 'Loved songs', true) : toast('Love a few songs first');
+      const hr = new Date().getHours(), who = (S.players[S.active] || S.players[0] || {}).nick || user; const gr = el('div', 'mus-greet', '<small>SKMusic</small><h1>' + (hr < 5 ? 'Late night' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening') + ', ' + esc(who) + '</h1>'); body.appendChild(gr);
+      const top = el('div', 'mus-hero'); body.appendChild(top); const pool = [].concat(lib.history || [], lib.loved || []).filter(t => t.thumb); const mos = l => '<div class="mus-mosaic">' + [0, 1, 2, 3].map(i => '<i' + (l[i] ? ' style="background-image:url(\'' + esc(l[i].thumb) + '\')"' : '') + '></i>').join('') + '</div>';
+      const mix = mk(el('button', 'mus-herobtn', mos(pool.slice(0, 4)) + '<div><b>Daily Mix</b><small>A shuffled mix from songs you love and play</small></div>')); mix.onclick = async () => { toast('Making your mix\u2026'); const r = await X('musDaily'); if (!r || !r.ok) say(r); };
+      const lv = mk(el('button', 'mus-herobtn alt', ((lib.loved || []).filter(t => t.thumb).length ? mos((lib.loved || []).filter(t => t.thumb).slice(0, 4)) : '<span class="gl">\u2665</span>') + '<div><b>Shuffle loved songs</b><small>' + ns((lib.loved || []).length) + '</small></div>')); lv.onclick = () => (lib.loved || []).length ? playList(lib.loved, 0, 'Loved songs', true) : toast('Love a few songs first');
       top.append(mix, lv);
       const rec = (lib.history || []).slice(0, 12);
       if (rec.length) { section('Jump back in', 'recently played'); const g = grid(); rec.forEach((t, i) => g.appendChild(card(t.title, t.artist, t.thumb, () => playList(rec, i, 'Recently played'), null, () => songMenu(t, { list: rec, i, src: 'Recently played' })))); }
@@ -129,8 +139,8 @@
     async function drawRadio() {
       const g0 = await X('musGenres'); const names = (g0 && g0.genres) || [];
       const top = el('div', 'mus-hero'); body.appendChild(top);
-      const mix = mk(el('button', 'mus-herobtn', '<span>\u2600</span><div><b>Daily Mix</b><small>From your own songs</small></div>')); mix.onclick = async () => { toast('Making your mix\u2026'); const r = await X('musDaily'); if (!r || !r.ok) say(r); };
-      const own = mk(el('button', 'mus-herobtn alt', '<span>\u{1F4FB}</span><div><b>Start your own radio</b><small>Type an artist, song or mood</small></div>')); own.onclick = () => osk({ title: 'Radio for\u2026', value: '', submitLabel: 'Start', onDone: async v => { if (!v || !v.trim()) return; toast('Starting a radio\u2026'); const r = await X('musRadio', { name: v.trim() }); if (!r || !r.ok) say(r); } });
+      const mix = mk(el('button', 'mus-herobtn', '<span class="gl">\u2600</span><div><b>Daily Mix</b><small>From your own songs</small></div>')); mix.onclick = async () => { toast('Making your mix\u2026'); const r = await X('musDaily'); if (!r || !r.ok) say(r); };
+      const own = mk(el('button', 'mus-herobtn alt', '<span class="gl">\u{1F4FB}</span><div><b>Start your own radio</b><small>Type an artist, song or mood</small></div>')); own.onclick = () => osk({ title: 'Radio for\u2026', value: '', submitLabel: 'Start', onDone: async v => { if (!v || !v.trim()) return; toast('Starting a radio\u2026'); const r = await X('musRadio', { name: v.trim() }); if (!r || !r.ok) say(r); } });
       top.append(mix, own); section('Genre radios'); const g = grid();
       names.forEach((n, i) => g.appendChild(card(n, 'radio', '', async () => { toast(n + ' radio'); const r = await X('musRadio', { name: n }); if (!r || !r.ok) say(r); }, COLORS[i % COLORS.length])));
     }
@@ -138,7 +148,7 @@
       await ensureLib(); const t = np.track;
       if (!t) { body.appendChild(el('div', 'mus-empty', '<div class="mus-big">\u{1F3B5}</div><h2>Nothing playing</h2><p>Pick a song from Search or Library, or start a radio.</p>')); const b = mk(el('button', 'btn p', 'Start a radio')); b.onclick = () => show('radio'); body.querySelector('.mus-empty').appendChild(b); return; }
       const wrap = el('div', 'mus-np'); body.appendChild(wrap);
-      wrap.innerHTML = '<div class="mus-npbg"></div><div class="mus-npleft"><div class="mus-bigart"></div><div class="mus-npt"><b></b><small></small><em></em></div></div><div class="mus-npright"></div>';
+      wrap.innerHTML = '<div class="mus-npbg"></div><div class="mus-npleft"><div class="mus-vinyl"><div class="mus-disc"></div><div class="mus-bigart"></div></div><div class="mus-npt"><b></b><small></small><em></em></div></div><div class="mus-npright"></div>';
       const left = wrap.querySelector('.mus-npleft'), right = wrap.querySelector('.mus-npright');
       const prog = mk(el('div', 'mus-prog', '<span class="pt">0:00</span><div class="bar"><i></i></div><span class="pd">0:00</span>')); prog._adjust = dir => X('musSeekBy', { d: dir * 10 }); prog.onclick = () => X('musToggle'); left.appendChild(prog);
       const ctl = el('div', 'mus-ctl'); left.appendChild(ctl);
@@ -156,7 +166,7 @@
       }
       function paintNP() {
         const s = np; if (!s.track) return; wrap.querySelector('.mus-npt b').textContent = s.track.title; wrap.querySelector('.mus-npt small').textContent = s.track.artist; wrap.querySelector('.mus-npt em').textContent = (s.src ? s.src : '') + (s.radio && !/radio|mix/i.test(s.src || '') ? ' \u00B7 ' + s.radio : '');
-        const img = s.track.thumb ? 'url("' + s.track.thumb.replace(/"/g, '') + '")' : ''; wrap.querySelector('.mus-bigart').style.backgroundImage = img; wrap.querySelector('.mus-npbg').style.backgroundImage = img;
+        const img = s.track.thumb ? 'url("' + s.track.thumb.replace(/"/g, '') + '")' : ''; wrap.querySelector('.mus-bigart').style.backgroundImage = img; wrap.classList.toggle('playing', !!s.playing); wrap.querySelector('.mus-npbg').style.backgroundImage = img;
         bPlay.textContent = s.playing ? '\u23F8' : '\u25B6'; bShuf.classList.toggle('on', !!s.shuffle); bLoop.classList.toggle('on', s.loop !== 'off'); bLoop.textContent = s.loop === 'one' ? '\u{1F502}' : '\u{1F501}'; bLove.classList.toggle('on', !!s.loved || isLoved(s.track));
         const d = s.d || s.track.dur || 0; prog.querySelector('.pt').textContent = fmt(s.t); prog.querySelector('.pd').textContent = fmt(d); prog.querySelector('i').style.width = (d ? Math.min(100, s.t / d * 100) : 0) + '%'; vol.querySelector('i').style.width = (s.vol == null ? 80 : s.vol) + '%'; vol.querySelector('.vv').textContent = (s.vol == null ? 80 : s.vol);
         if (npPane === 'lyrics' && lyr.synced && lyr.id === s.track.id) { let cur = -1; for (let i = 0; i < lyr.lines.length; i++) { if (lyr.lines[i].t <= s.t + 0.25) cur = i; else break; } const ps = rbody.querySelectorAll('.mus-lyr p'); ps.forEach((p, i) => p.classList.toggle('cur', i === cur)); const c = ps[cur]; if (c && wrap._lastCur !== cur) { wrap._lastCur = cur; try { c.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {} } }
@@ -164,14 +174,22 @@
       wrap._paint = paintNP; paintNP(); paintRight(); ensureFocus(root, bPlay);
       const lastId = { v: t.id }; wrap._check = () => { if (np.track && np.track.id !== lastId.v) { lastId.v = np.track.id; wrap._lastCur = -1; paintRight(); } };
     }
+    // the dock at the bottom is built once and only updated, so the controller focus never gets lost
+    mini.innerHTML = '<div class="mus-th"></div><div class="mus-rt"><b></b><small></small></div><div class="mus-mbar"><i></i></div><div class="mus-rd"></div><div class="mus-mc"></div>';
+    { const mc = mini.querySelector('.mus-mc'), mb = (ic, fn, cls) => { const b = mk(el('button', cls || '', ic)); b.onclick = fn; mc.appendChild(b); return b; };
+      mini._prev = mb('\u23EE', () => X('musPrev')); mini._play = mb('\u25B6', () => X('musToggle'), 'main'); mini._next = mb('\u23ED', () => X('musNext'));
+      mini._love = mb('\u2665', async () => { const r = await X('musLove'); if (r && r.ok) { lib = null; await ensureLib(true); paintMini(); } else say(r); });
+      mini.onclick = e => { if (!e.target.closest('button')) show('playing'); }; }
     function paintMini() {
-      if (tab === 'playing') return; const s = np; if (!s.track) { mini.innerHTML = '<span class="sub">Nothing playing. Pick a song, or start a radio.</span>'; return; }
-      const d = s.d || s.track.dur || 0; mini.innerHTML = art(s.track, 'mus-th') + '<div class="mus-rt"><b>' + esc(s.track.title) + '</b><small>' + esc(s.track.artist) + (s.playing ? '' : ' \u00B7 paused') + '</small></div><div class="mus-mbar"><i style="width:' + (d ? Math.min(100, s.t / d * 100) : 0) + '%"></i></div><div class="mus-rd">' + fmt(s.t) + ' / ' + fmt(d) + '</div>';
+      if (tab === 'playing') return; const s = np, th = mini.querySelector('.mus-th'), b = mini.querySelector('.mus-rt b'), sm = mini.querySelector('.mus-rt small'), bar = mini.querySelector('.mus-mbar'), rd = mini.querySelector('.mus-rd');
+      if (!s.track) { th.style.backgroundImage = ''; th.textContent = '\u266A'; b.textContent = 'Nothing playing'; sm.textContent = 'Pick a song, or start a radio'; bar.style.visibility = 'hidden'; rd.textContent = ''; mini._play.textContent = '\u25B6'; return; }
+      const d = s.d || s.track.dur || 0; th.style.backgroundImage = s.track.thumb ? 'url("' + s.track.thumb.replace(/"/g, '') + '")' : ''; th.textContent = s.track.thumb ? '' : '\u266A'; b.textContent = s.track.title; sm.textContent = s.track.artist + (s.playing ? '' : ' \u00B7 paused'); bar.style.visibility = ''; bar.firstChild.style.width = (d ? Math.min(100, s.t / d * 100) : 0) + '%'; rd.textContent = fmt(s.t) + ' / ' + fmt(d);
+      mini._play.textContent = s.playing ? '\u23F8' : '\u25B6'; mini._love.style.color = (s.loved || isLoved(s.track)) ? '#ff5fa2' : '';
     }
     onState = () => {
-      if (!root.isConnected) { onState = null; return; } paintMini(); const w = body.querySelector('.mus-np'); if (w && w._paint) { w._check && w._check(); w._paint(); }
+      if (!root.isConnected) { onState = null; return; } accent(np.track); paintMini(); const w = body.querySelector('.mus-np'); if (w && w._paint) { w._check && w._check(); w._paint(); }
       if (np.err && np._shownErr !== np.err) { np._shownErr = np.err; toast(np.err); }
     };
-    await show(tab);
+    accent(np.track); await show(tab);
   };
 })();

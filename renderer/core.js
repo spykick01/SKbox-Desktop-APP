@@ -61,11 +61,11 @@
     }
     if (best) { K.focus(best); K.snd && K.snd.play('move'); }
   }
-  K.nav = el => { el.setAttribute('data-nav', ''); el.addEventListener('mouseenter', () => { if (document.body.classList.contains('mouse')) K.focus(el); }); return el; };
+  K.nav = el => { el.setAttribute('data-nav', ''); if (!el.title && el.getAttribute('aria-label')) el.title = el.getAttribute('aria-label'); el.addEventListener('mouseenter', () => { if (document.body.classList.contains('mouse')) K.focus(el); }); return el; };
 
   // ---------- layers (dialogs) ----------
   K.openLayer = (node, cancel) => {
-    node._prev = cur; node._cancel = cancel; layers().appendChild(node); K.ensureFocus(node); K.snd && K.snd.play('open'); return node;
+    node._prev = cur; node._cancel = cancel; layers().appendChild(node); node.addEventListener('mousedown', e => { if (e.target === node && document.body.classList.contains('mouse') && typeof cancel === 'function') { e.preventDefault(); K.act('back'); } }); K.ensureFocus(node); K.snd && K.snd.play('open'); return node;
   };
   K.closeLayer = node => {
     const L = layers(); const n = node || L.lastElementChild; if (!n) return;
@@ -159,10 +159,18 @@
     if (top && top._key && top.querySelector('.osk')) { if (top._key(e)) { e.preventDefault(); return; } }
     const t = e.target && e.target.tagName; if (t === 'INPUT' || t === 'TEXTAREA' || t === 'WEBVIEW') return;
     document.body.classList.remove('padmode');
-    const m = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', ' ': 'ok', Escape: 'back', Backspace: 'back', Tab: e.shiftKey ? 'prev' : 'next', F2: 'opts', ContextMenu: 'opts', Home: 'start', Insert: 'alt' }[e.key];
+    if (e.key === 'F11') { e.preventDefault(); try { const on = !!S.settings.windowed; S.settings.windowed = !on; K.sk.sys.kiosk(on); } catch (_) {} return; }
+    if ((e.ctrlKey && (e.key === 'k' || e.key === 'K')) || (e.key === '/' && !e.ctrlKey && !e.altKey)) { if (K.spotlight && K.spotlight.open && K.isMainWindow) { e.preventDefault(); K.spotlight.open(); return; } }
+    if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); K.act('back'); return; }
+    const m = { PageUp: 'prev', PageDown: 'next', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', ' ': 'ok', Escape: 'back', Backspace: 'back', Tab: e.shiftKey ? 'prev' : 'next', F2: 'opts', ContextMenu: 'opts', Home: 'start', Insert: 'alt' }[e.key];
     if (m) { e.preventDefault(); K.act(m); }
   });
   window.addEventListener('mousemove', () => { document.body.classList.add('mouse'); K.touch(); });
+  // right click = the Y button (options on whatever is under the pointer); the mouse wheel scrolls rows sideways
+  window.addEventListener('contextmenu', e => { const n = e.target && e.target.closest ? e.target.closest('[data-nav]') : null; if (n && n._onopts) { e.preventDefault(); K.focus(n); K.act('opts'); } else if (n || !(e.target.closest && e.target.closest('input,textarea,webview'))) e.preventDefault(); });
+  window.addEventListener('wheel', e => { if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; let n = e.target; while (n && n !== document.body) { if (n.scrollWidth > n.clientWidth + 4 && getComputedStyle(n).overflowX !== 'visible' && getComputedStyle(n).overflowX !== 'hidden' && n.scrollHeight <= n.clientHeight + 4 + (n.classList.contains('row') ? 9999 : 0)) { n.scrollLeft += e.deltaY; e.preventDefault(); return; } n = n.parentElement; } }, { passive: false });
+  // a visible Back button for the mouse (the B button has no mouse equivalent otherwise)
+  (function () { const b = document.createElement('button'); b.id = 'mback'; b.textContent = '\u2190 Back'; b.title = 'Back (Esc)'; b.onclick = () => K.act('back'); document.body.appendChild(b); const upd = () => { b.style.display = document.body.classList.contains('mouse') && S.screen && S.screen !== 'home' && S.screen !== 'start' && S.screen !== 'profiles' && K.isMainWindow ? 'flex' : 'none'; }; setInterval(upd, 250); })();
   window.addEventListener('mousedown', () => { K.touch(); });
   window.addEventListener('keydown', () => document.body.classList.remove('mouse'));
 

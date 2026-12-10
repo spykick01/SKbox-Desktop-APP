@@ -1,0 +1,42 @@
+/* ===== Theme frames: what a theme ADDS to app tiles (shape and decoration), chosen by html[data-frame] ===== */
+#decofx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:45;display:none}
+body.hasDeco #decofx{display:block}
+html[data-frame] .tile.focus{filter:drop-shadow(0 0 3px var(--a)) drop-shadow(0 0 14px color-mix(in srgb,var(--a) 70%,transparent))}
+html[data-frame] .tile .art{box-shadow:none}
+
+/* frost: jagged icicle bottom, a frosted top edge with snow caps, white rime inside */
+html[data-frame="frost"] .tile .art{clip-path:polygon(0 0,100% 0,100% 90%,94% 100%,88% 91%,80% 100%,72% 92%,64% 100%,56% 90%,48% 100%,40% 92%,32% 100%,24% 91%,16% 100%,8% 92%,0 100%);box-shadow:inset 0 0 22px rgba(255,255,255,.65),inset 0 10px 18px rgba(255,255,255,.55)}
+html[data-frame="frost"] .tile::after{content:'';position:absolute;left:-2%;right:-2%;top:-7px;height:20px;pointer-events:none;z-index:3;background:radial-gradient(circle at 8% 100%,#fff 0 7px,transparent 8px),radial-gradient(circle at 24% 100%,#fff 0 9px,transparent 10px),radial-gradient(circle at 42% 100%,#fff 0 6px,transparent 7px),radial-gradient(circle at 60% 100%,#fff 0 10px,transparent 11px),radial-gradient(circle at 78% 100%,#fff 0 7px,transparent 8px),radial-gradient(circle at 94% 100%,#fff 0 8px,transparent 9px);filter:drop-shadow(0 2px 3px rgba(80,150,210,.5))}
+html[data-frame="frost"] .tile .art::after{content:'';position:absolute;inset:0;background:linear-gradient(160deg,rgba(255,255,255,.35),transparent 32%),radial-gradient(60% 40% at 100% 100%,rgba(190,235,255,.35),transparent 70%)}
+/* flame: cut corners and a burning edge */
+html[data-frame="flame"] .tile .art{clip-path:polygon(0 8%,8% 0,100% 0,100% 92%,92% 100%,0 100%)}
+html[data-frame="flame"] .tile .art::after{content:'';position:absolute;left:0;right:0;bottom:0;height:46%;background:linear-gradient(0deg,rgba(255,106,43,.75),rgba(255,160,60,.25) 55%,transparent);mix-blend-mode:screen;animation:flick 1.6s ease-in-out infinite alternate}
+@keyframes flick{from{opacity:.6;height:40%}to{opacity:1;height:52%}}
+/* vine: a leaf-shaped tile with leaves growing from the corner */
+html[data-frame="vine"] .tile .art{border-radius:34% 8% 34% 8%/22% 6% 22% 6%}
+html[data-frame="vine"] .tile::after{content:'';position:absolute;left:-10px;top:-10px;width:62px;height:62px;pointer-events:none;z-index:3;background:radial-gradient(ellipse 14px 7px at 22px 12px,#7cc46a 0 98%,transparent),radial-gradient(ellipse 14px 7px at 40px 22px,#5aa45c 0 98%,transparent),radial-gradient(ellipse 7px 14px at 12px 34px,#8fd47a 0 98%,transparent),radial-gradient(ellipse 12px 6px at 52px 38px,#a8dc86 0 98%,transparent);transform:rotate(-8deg)}
+/* ticket: arcade ticket with side notches */
+html[data-frame="ticket"] .tile .art{-webkit-mask:radial-gradient(circle 9px at 0 30%,#0000 98%,#000) left/51% 100% no-repeat,radial-gradient(circle 9px at 100% 30%,#0000 98%,#000) right/51% 100% no-repeat;mask:radial-gradient(circle 9px at 0 30%,#0000 98%,#000) left/51% 100% no-repeat,radial-gradient(circle 9px at 100% 30%,#0000 98%,#000) right/51% 100% no-repeat;border-radius:.5rem}
+/* petal: corner petals */
+html[data-frame="petal"] .tile .art{border-radius:2.4rem .8rem 2.4rem .8rem}
+html[data-frame="petal"] .tile::after{content:'';position:absolute;right:-8px;top:-8px;width:54px;height:54px;pointer-events:none;z-index:3;background:radial-gradient(ellipse 13px 7px at 30px 14px,#ffc2d8 0 98%,transparent),radial-gradient(ellipse 13px 7px at 40px 26px,#ffa8c8 0 98%,transparent),radial-gradient(ellipse 7px 13px at 22px 28px,#ffd6e6 0 98%,transparent);transform:rotate(18deg)}
+/* squircle and pill: soft, round, friendly */
+html[data-frame="squircle"] .tile .art{border-radius:2.6rem}
+html[data-frame="pill"] .tile .art{border-radius:999px/46%}
+/* hex: hexagon tiles */
+html[data-frame="hex"] .tile .art{clip-path:polygon(50% 0,100% 12%,100% 88%,50% 100%,0 88%,0 12%)}
+/* cut / angle / bevel: sharp technical corners */
+html[data-frame="cut"] .tile .art{clip-path:polygon(14% 0,100% 0,100% 86%,86% 100%,0 100%,0 14%)}
+html[data-frame="angle"] .tile .art{clip-path:polygon(0 0,86% 0,100% 8%,100% 100%,0 100%)}
+html[data-frame="bevel"] .tile .art{clip-path:polygon(8% 0,92% 0,100% 6%,100% 94%,92% 100%,8% 100%,0 94%,0 6%)}
+/* film: sprocket holes down both sides */
+html[data-frame="film"] .tile .art{border-radius:3px;background-clip:padding-box;border:0;box-shadow:inset 9px 0 0 #050505,inset -9px 0 0 #050505}
+html[data-frame="film"] .tile .art::before{content:'';position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(180deg,transparent 0 9px,#f0f0f0 9px 17px,transparent 17px 26px) 1px 0/6px 100% no-repeat,repeating-linear-gradient(180deg,transparent 0 9px,#f0f0f0 9px 17px,transparent 17px 26px) calc(100% - 1px) 0/6px 100% no-repeat;opacity:.85}
+/* ticks: blueprint registration marks */
+html[data-frame="ticks"] .tile .art{border-radius:0;outline:1px dashed rgba(255,255,255,.7);outline-offset:5px}
+/* joy: two-tone edges like a pair of controllers */
+html[data-frame="joy"] .tile .art{border-radius:1.9rem;box-shadow:inset 7px 0 0 #ff4554,inset -7px 0 0 #00c3e3}
+/* wood: pegged frame; block: chunky pixel steps */
+html[data-frame="wood"] .tile .art{border-radius:.5rem;box-shadow:inset 0 0 0 6px #6b4423,inset 0 0 0 8px rgba(255,200,130,.4)}
+html[data-frame="block"] .tile .art{border-radius:0;clip-path:polygon(0 8px,8px 8px,8px 0,calc(100% - 8px) 0,calc(100% - 8px) 8px,100% 8px,100% calc(100% - 8px),calc(100% - 8px) calc(100% - 8px),calc(100% - 8px) 100%,8px 100%,8px calc(100% - 8px),0 calc(100% - 8px))}
+html.no-fx[data-frame="flame"] .tile .art::after{animation:none}

@@ -516,7 +516,15 @@ let overlayStamp = 0;
 function toggleOverlay() { if (Date.now() - overlayStamp < 700) return; overlayStamp = Date.now(); if (overlayOpen) closeOverlay(true); else openOverlay({}); }
 ipcMain.handle('overlay:state', () => overlayStateObj({}));
 ipcMain.handle('overlay:close', (_e, refocus) => { closeOverlay(refocus !== false); return true; });
-ipcMain.handle('overlay:home', () => { closeOverlay(false); hideMusic(false); comeBack(); return true; });
+ipcMain.handle('overlay:home', () => {
+  // A fullscreen game (Cemu in borderless or exclusive fullscreen) stays on top of SKBox, so it is stepped aside first and SKBox is raised above everything for a moment.
+  const hw = (overlayTarget && overlayTarget.hwnd) || (game && game.hwnd) || '';
+  closeOverlay(false); hideMusic(false);
+  try { if (hw && helper && helper.ready) helper.minimize(hw); } catch {}
+  comeBack();
+  try { win.setAlwaysOnTop(true, 'screen-saver'); win.moveTop(); setTimeout(() => { try { win.setAlwaysOnTop(false); win.focus(); if (helper) helper.focus(nativeHwnd(win)); } catch {} }, 900); } catch {}
+  return true;
+});
 ipcMain.handle('overlay:setPlayer', (_e, slot, u) => {
   const st = store.read('settings', {}); st.players = st.players || [null, null]; st.players[slot === 1 ? 1 : 0] = u || null; store.write('settings', st); send('players-changed'); return true;
 });

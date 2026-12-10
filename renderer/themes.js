@@ -38,6 +38,12 @@
       tokens: { '--bg': '#4b2a8c', '--panel': 'rgba(255,255,255,.16)', '--panel2': 'rgba(255,255,255,.26)', '--line': 'rgba(255,255,255,.5)', '--text': '#ffffff', '--dim': '#dcc9ff', '--a': '#c8a2ff', '--a2': '#5ee7ff', '--dfont': SPA, '--font': SPA } },
     { id: 'chrome', name: 'Y2K Chrome', desc: 'Polished silver with blue glow and shiny pill buttons, straight out of 2001.', pv: { bg: '#c9d1e0', panel: '#e9eef8', a: '#2f6bff', b: '#ff4fd8', text: '#1b2338', font: SPA, r: '16px' },
       tokens: { '--bg': '#c9d1e0', '--panel': '#e9eef8', '--panel2': '#f4f7fc', '--line': 'rgba(255,255,255,.9)', '--text': '#1b2338', '--dim': '#4b5878', '--a': '#2f6bff', '--a2': '#ff4fd8', '--dfont': SPA, '--font': SPA }, light: true },
+    { id: 'v2nova', ui: 'v2', name: 'Nova', desc: 'SKBox V2: deep space glass, glowing cyan and violet, a hero banner for the game you pick.', pv: { bg: '#070816', panel: '#1a1c3e', a: '#7df3ff', b: '#a78bff', text: '#ffffff', font: SPA, r: '22px' },
+      tokens: { '--bg': '#070816', '--panel': 'rgba(255,255,255,.06)', '--panel2': 'rgba(255,255,255,.12)', '--line': 'rgba(160,170,255,.28)', '--text': '#ffffff', '--dim': '#aab0e6', '--a': '#7df3ff', '--a2': '#a78bff', '--dfont': SPA, '--font': SPA } },
+    { id: 'v2ember', ui: 'v2', name: 'Ember Cinema', desc: 'SKBox V2: a warm, cinematic dark with amber light and film-style italic titles.', pv: { bg: '#14110f', panel: '#241d18', a: '#ffb347', b: '#ff7a45', text: '#fff1dd', font: PLA, r: '9px' },
+      tokens: { '--bg': '#14110f', '--panel': 'rgba(255,255,255,.05)', '--panel2': 'rgba(255,255,255,.1)', '--line': 'rgba(255,190,110,.22)', '--text': '#fff1dd', '--dim': '#c9aa86', '--a': '#ffb347', '--a2': '#ff7a45', '--dfont': PLA } },
+    { id: 'v2mint', ui: 'v2', name: 'Mint Air', desc: 'SKBox V2: light, airy and soft, with mint green, big rounded cards and gentle shadows.', pv: { bg: '#f2fbf7', panel: '#ffffff', a: '#12b886', b: '#ffb86b', text: '#17382e', font: SPA, r: '24px' },
+      tokens: { '--bg': '#f2fbf7', '--panel': 'rgba(255,255,255,.92)', '--panel2': '#ffffff', '--line': 'rgba(18,184,134,.22)', '--text': '#17382e', '--dim': '#5d8a7a', '--a': '#12b886', '--a2': '#ffb86b', '--dfont': SPA, '--font': SPA }, light: true },
     { id: 'cabin', name: 'Cozy Cabin', desc: 'Warm lamplight on dark wood. Rounded, calm and a little storybook.', pv: { bg: '#26180e', panel: '#4e3420', a: '#ffb04d', b: '#e8801f', text: '#fbeedd', font: LOR, r: '14px' },
       tokens: { '--bg': '#1d130c', '--panel': 'rgba(78,52,32,.94)', '--panel2': 'rgba(104,70,42,.98)', '--line': 'rgba(255,200,140,.22)', '--text': '#fbeedd', '--dim': '#d2b394', '--a': '#ffb04d', '--a2': '#e8801f', '--dfont': LOR } },
     { id: 'hud', name: 'Space HUD', desc: 'A ship\u2019s display: thin cyan lines, cut corners and a slow scan over a grid.', pv: { bg: '#030812', panel: '#0a1c34', a: '#4cd6ff', b: '#2b8cff', text: '#d9f4ff', font: ORB, r: '0' },
@@ -70,12 +76,17 @@
   const find = id => K.skins.find(s => s.id === id) || K.skins[0];
   K.skinId = settings => { const id = settings && settings.skin; return K.skins.some(s => s.id === id) ? id : 'glass'; };
   // Applies the chosen theme to the page. Returns its id. For "glass" nothing is set, so the palette and accent pickers work as before.
+  const EXTRA = { frost: ['snow', 'frost'], magma: ['sparks', 'flame'], spirit: ['leaves', 'vine'], arcade: ['sparkle', 'ticket'], sakura: ['petals', 'petal'], marsh: ['confetti', 'squircle'], aqua: ['bubbles', 'pill'], holo: ['sparkle', 'hex'], carbon: ['sparks', 'cut'], noir: ['dust', 'film'], blueprint: ['', 'ticks'], joycon: ['', 'joy'], console: ['', 'angle'], chrome: ['sparkle', 'bevel'], atomic: ['bubbles', 'pill'], cabin: ['dust', 'wood'], v2nova: ['sparkle', 'squircle'], v2ember: ['dust', 'bevel'], v2mint: ['bubbles', 'squircle'], candy: ['confetti', 'squircle'], obsidian: ['dust', 'bevel'], redstone: ['sparks', 'block'], deepsea: ['bubbles', 'pill'], pixel: ['', 'block'], hud: ['', 'angle'], tokyo: ['', 'cut'], synth: ['sparkle', 'cut'], xmb: ['sparkle', 'pill'], aurora: ['sparkle', 'pill'] };
+  K.skins.forEach(k => { const e = EXTRA[k.id]; if (e && k.deco === undefined) { k.deco = e[0]; k.frame = e[1]; } });
   K.applySkin = function (settings) {
     const html = document.documentElement, id = K.skinId(settings), sk = find(id);
     (K._skinVars || []).forEach(k => html.style.removeProperty(k)); K._skinVars = [];
     Array.from(html.classList).filter(c => /^skin-/.test(c)).forEach(c => html.classList.remove(c)); html.classList.toggle('skin-light', !!sk.light); html.classList.toggle('no-fx', !!(settings && settings.skinFx === false));
     html.dataset.radius = (settings && ['sharp', 'soft', 'round'].includes(settings.radius)) ? settings.radius : ''; html.dataset.fonts = (settings && ['serif', 'mono', 'display'].includes(settings.fontStyle)) ? settings.fontStyle : '';
     K.skinScale = sk.scale || 1;
+    // what a theme ADDS: the shape of the app tiles (frame) and something floating over the screen (deco)
+    html.dataset.frame = sk.frame || '';
+    { const want = settings && settings.deco !== undefined && settings.deco !== '' ? settings.deco : (sk.deco || ''); K.setDeco && K.setDeco(settings && (settings.skinFx === false || settings.deco === 'off') ? '' : want, { fps: 30 }); }
     if (id !== 'glass') { html.classList.add('skin-' + id); Object.keys(sk.tokens).forEach(k => { html.style.setProperty(k, sk.tokens[k]); K._skinVars.push(k); }); }
     return id;
   };

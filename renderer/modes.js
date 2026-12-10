@@ -5,7 +5,7 @@
   const K = window.K, { sk, S, el, esc, nav, toast, hints, focus, ensureFocus, openLayer, closeLayer, confirm, menu, osk, fileUrl } = K, U = K.ui;
   const X = (n, a) => sk.extras.do(n, a);
   K.modes = {}; K.settingsPages = K.settingsPages || {};
-  const MODES = [['classic', 'Classic', 'The original SKBox: one row of big tiles.'], ['deck', 'Deck', 'Handheld-style: a side rail, a big resume card, a tight grid and a status bar.'], ['switch', 'Switch', 'A centered row of square icons, a clock and battery on top, and a dock of round buttons at the bottom, like a handheld console.']];
+  const MODES = [['classic', 'Classic', 'The original SKBox: one row of big tiles.'], ['deck', 'Deck', 'Handheld-style: a side rail, a big resume card, a tight grid and a status bar.'], ['v2', 'SKBox V2', 'A full redesign: a top bar, a big hero banner for the game you pick, and a shelf of landscape cards. It has its own themes, backgrounds and theme packs.'], ['switch', 'Switch', 'A centered row of square icons, a clock and battery on top, and a dock of round buttons at the bottom, like a handheld console.']];
   const modeName = () => (MODES.some(m => m[0] === S.settings.uiMode) ? S.settings.uiMode : 'classic');   // anything else (older modes) counts as Classic
   const timers = fn => { K.modeTimers = K.modeTimers || []; K.modeTimers.push(fn); return fn; };
   const dests = [['home', '\u2302', 'Home'], ['library', '\u25A6', 'Library'], ['store', '\u{1F6D2}', 'Store'], ['servers', '\u{1F5A5}', 'Servers'], ['party', '\u{1F3A7}', 'Party'], ['search', '\u{1F50D}', 'Search'], ['settings', '\u2699', 'Settings']];
@@ -85,7 +85,7 @@
   document.addEventListener('keydown', e => { if (!S.settings || ['boot', 'start', 'welcome', 'profiles'].includes(S.screen) || S.osk) return; const typing = /input|textarea/i.test((e.target && e.target.tagName) || ''); if (!typing && ((e.ctrlKey && e.key.toLowerCase() === 'k') || (e.key === '/' && !e.ctrlKey && !e.altKey))) { e.preventDefault(); K.spotlight.open(); } });
 
   // ---------- switching modes ----------
-  function setMode(m) { S.settings.uiMode = m; U.saveSettings(); U.applyTheme(); const nm = (MODES.find(x => x[0] === m) || [])[1]; toast(nm + ' mode'); if (['home', 'library', 'settings'].includes(S.screen)) K.go(S.screen === 'settings' ? 'settings' : 'home', S.screen === 'settings' ? { cat: 'looks' } : {}); }
+  function setMode(m) { const was = S.settings.uiMode; S.settings.uiMode = m; { const cs = (K.skins.find(x => x.id === K.skinId(S.settings)) || {}).ui || 'v1'; if (m === 'v2' && cs !== 'v2') { const pk = (K.packs || []).find(x => x.id === 'nova'); if (pk) { K.applyPack(pk); return; } S.settings.skin = 'v2nova'; } else if (m !== 'v2' && cs === 'v2') { S.settings.skin = 'glass'; S.settings.theme = S.settings.theme || 'midnight'; S.settings.packId = ''; } } U.saveSettings(); U.applyTheme(); const nm = (MODES.find(x => x[0] === m) || [])[1]; toast(nm + ' mode'); if (['home', 'library', 'settings'].includes(S.screen)) K.go(S.screen === 'settings' ? 'settings' : 'home', S.screen === 'settings' ? { cat: 'looks' } : {}); }
   K.setMode = setMode;
 
   // ---------- shared pieces ----------
@@ -109,6 +109,31 @@
       const bar = el('div', 'dbar'); K.widgets.list().forEach(w => bar.appendChild(w)); main.appendChild(bar);
       const pbtn = card.querySelector('.btn.p'); const want = els.find(t => (t._app.id || 'lib') === S.lastTileId) || pbtn || els[0]; els.forEach(t => { t._onfocus = () => { S.lastTileId = t._app.id || 'lib'; if (!t._app.lib) K.setBg(''); }; }); ensureFocus(root, want);
       K.modeTimers = K.modeTimers || []; K.modeTimers.push(setInterval(pull, 15000));
+    }
+  };
+
+  // ---------- SKBox V2: hero banner + shelves ----------
+  K.modes.v2 = {
+    home(root) {
+      hints([['A', 'Open'], ['Y', 'Options'], ['S', 'Settings']]); S.startFn = () => K.go('settings'); S.backFn = null; document.body.classList.add('m-v2'); K.setBg('');
+      const wrap = el('div', 'v2home'); root.appendChild(wrap);
+      const p = S.players[0] || S.players[S.active], bar = el('div', 'v2bar'), me = el('div', 'v2me'); me.innerHTML = '<span class="av">' + esc(((p && (p.nick || p.u)) || 'S').slice(0, 1).toUpperCase()) + '</span><span>' + esc(p ? (p.nick || p.u) : 'SKBox') + '</span>'; bar.appendChild(me);
+      const tabs = el('div', 'v2nav'); [['home', 'Home'], ['library', 'Library'], ['store', 'Store'], ['music', 'Music'], ['servers', 'Servers'], ['settings', 'Settings']].forEach(([id, label]) => { const b = nav(el('button', 'v2tab' + (id === 'home' ? ' sel' : ''), label)); b.onclick = () => K.go(id); tabs.appendChild(b); }); bar.appendChild(tabs);
+      const right = el('div', 'v2right'); right.appendChild(statusIcons()); bar.appendChild(right); wrap.appendChild(bar);
+      const hero = el('div', 'v2hero'); hero.innerHTML = '<div class="v2art"></div><div class="v2fade"></div><div class="v2txt"><small></small><h1></h1><p></p><div class="v2btns"></div></div>'; wrap.appendChild(hero);
+      const art = hero.querySelector('.v2art'), tag = hero.querySelector('small'), h1 = hero.querySelector('h1'), pp = hero.querySelector('p'), btns = hero.querySelector('.v2btns'); let heroApp = null;
+      const setHero = a => {
+        heroApp = a; const te = els.find(x => x._app === a), ae = te && te.querySelector('.art'); let bi = ''; try { bi = ae ? (ae.style.backgroundImage || getComputedStyle(ae).backgroundImage) : ''; } catch (_) {}
+        const img = bi && bi.includes('url(') ? bi : ''; art.classList.toggle('noimg', !img); art.style.setProperty('--art', img || (ae && ae.style.background) || a.grad || 'linear-gradient(135deg,#1b2347,#0b1020)');
+        art.style.transform = 'scale(1)'; setTimeout(() => { art.style.transform = 'scale(1.05)'; }, 30);
+        tag.textContent = U.isRunning(a) ? 'Running now' : (S.stats && (S.stats[a.id] || {}).last ? 'Jump back in' : 'Selected'); h1.textContent = a.name || 'SKBox'; pp.textContent = a.lib ? 'Everything you can play or open' : U.playInfo(a);
+      };
+      const play = nav(el('button', 'btn p', '\u25B6 ' + 'Play')), opt = nav(el('button', 'btn', 'Options')); play.onclick = () => (heroApp ? (heroApp.lib ? K.go('library') : U.openApp(heroApp)) : 0); opt.onclick = () => { const t = els.find(x => x._app === heroApp); if (t && t._onopts) t._onopts(); }; btns.append(play, opt);
+      const shelf = el('div', 'v2shelf'); shelf.innerHTML = '<h3>Your games and apps</h3>'; const cards = el('div', 'v2cards'); shelf.appendChild(cards); wrap.appendChild(shelf);
+      const list = U.tiles(), els = list.map(a => { const t = posterTile(a); t._app = a; cards.appendChild(t); t._onfocus = () => { S.lastTileId = a.id || 'lib'; setHero(a); }; return t; });
+      const lp = lastPlayed(); const first = els.find(t => lp && t._app.id === lp.id) || els.find(t => (t._app.id || 'lib') === S.lastTileId) || els[0]; if (first) setHero(first._app);
+      const ws = el('div', 'v2widgets'); K.widgets.list().forEach(w => ws.appendChild(w)); wrap.appendChild(ws);
+      ensureFocus(root, first || play);
     }
   };
 
@@ -142,7 +167,7 @@
     };
     myBlock();
     pane.appendChild(el('h3', 'skmore', 'Themes'));
-    let grid = el('div', 'skincards'), shownMore = false; K.skins.forEach((sk, ix) => { if (sk.legacy && !shownMore) { shownMore = true; pane.appendChild(grid); colorBlock(); pane.appendChild(el('h3', 'skmore', 'Older looks')); pane.appendChild(el('div', 'sub', 'The first looks I made. They are rougher than the ones above. Tell me which to improve or remove.')); grid = el('div', 'skincards'); } const p = sk.pv, c = nav(el('button', 'skcard' + (cur === sk.id ? ' sel' : '')));
+    let grid = el('div', 'skincards'), shownMore = false; const wantUi = S.settings.uiMode === 'v2' ? 'v2' : 'v1'; K.skins.forEach((sk, ix) => { if ((sk.ui || 'v1') !== wantUi) return; if (sk.legacy && !shownMore) { shownMore = true; pane.appendChild(grid); colorBlock(); pane.appendChild(el('h3', 'skmore', 'Older looks')); pane.appendChild(el('div', 'sub', 'The first looks I made. They are rougher than the ones above. Tell me which to improve or remove.')); grid = el('div', 'skincards'); } const p = sk.pv, c = nav(el('button', 'skcard' + (cur === sk.id ? ' sel' : '')));
       c.innerHTML = '<div class="skpv" style="background:' + p.bg + ';font-family:' + p.font.replace(/"/g, "'") + '"><div class="pvbar" style="background:' + p.panel + ';border-radius:' + p.r + ';color:' + p.text + '">SKBox</div><div class="pvrow"><i style="background:' + p.a + ';border-radius:' + p.r + '"></i><i style="background:' + p.b + ';border-radius:' + p.r + '"></i><i style="background:' + p.panel + ';border-radius:' + p.r + '"></i><i style="background:' + p.panel + ';border-radius:' + p.r + '"></i></div></div><b>' + esc(sk.name) + (cur === sk.id ? ' \u2713' : '') + '</b><small>' + esc(sk.desc) + '</small>';
       c.onclick = () => { S.settings.skin = sk.id; if (sk.id === 'glass' && !S.settings.theme) S.settings.theme = 'midnight'; saveSettings(); applyTheme(); toast(sk.name); K.go('settings', { cat: 'skins' }); }; grid.appendChild(c); }); pane.appendChild(grid);
 
