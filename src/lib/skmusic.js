@@ -36,7 +36,7 @@ const objOf = fields => { const o = {}; Object.keys(fields || {}).forEach(k => {
 const dec = s => String(s == null ? '' : s).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const parseDur = iso => { const m = String(iso || '').match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
 const isShort = (t, d) => (d > 0 && d < 45) || /#shorts?\b/i.test(t || '');
-const cleanTrack = t => t && t.id ? { id: String(t.id), title: String(t.title || '').slice(0, 200), artist: String(t.artist || '').slice(0, 120), thumb: String(t.thumb || '').slice(0, 400), dur: +t.dur || 0 } : null;
+const cleanTrack = t => t && t.id ? { id: String(t.id), title: String(t.title || '').slice(0, 200), artist: String(t.artist || '').slice(0, 120), thumb: String(t.thumb || ('https://i.ytimg.com/vi/' + String(t.id).replace(/[^\w-]/g, '') + '/mqdefault.jpg')).slice(0, 400), dur: +t.dur || 0 } : null;
 function parseLrc(txt) {
   const out = []; String(txt || '').split(/\r?\n/).forEach(l => { const m = l.match(/^((?:\[\d+:\d+(?:\.\d+)?\])+)\s*(.*)$/); if (!m) return; const text = m[2].trim(); m[1].replace(/\[(\d+):(\d+(?:\.\d+)?)\]/g, (_x, a, b) => { out.push({ t: +a * 60 + parseFloat(b), text }); return ''; }); });
   return out.sort((a, b) => a.t - b.t);
@@ -90,7 +90,8 @@ function create(ctx) {
     const j = await r.json().catch(() => ({})); if (r.status === 409 || r.status === 400 && /precondition/i.test(JSON.stringify(j))) { const e = new Error('conflict'); e.conflict = true; throw e; }
     if (!r.ok) throw new Error((j.error && j.error.message) || 'Could not save your music'); return j.updateTime || '';
   }
-  const norm = d => { d = d || {}; ['playlists', 'loved', 'history', 'radios', 'searchHist', 'folders'].forEach(k => { if (!Array.isArray(d[k])) d[k] = []; }); if (!d.counts || typeof d.counts !== 'object') d.counts = {}; return d; };
+  const withThumb = t => (t && t.id && !t.thumb ? Object.assign({}, t, { thumb: 'https://i.ytimg.com/vi/' + String(t.id).replace(/[^\w-]/g, '') + '/mqdefault.jpg' }) : t);
+  const norm = d => { d = d || {}; ['loved', 'history'].forEach(k => { if (Array.isArray(d[k])) d[k] = d[k].map(withThumb); }); (Array.isArray(d.playlists) ? d.playlists : []).forEach(p => { if (p && Array.isArray(p.tracks)) p.tracks = p.tracks.map(withThumb); }); ['playlists', 'loved', 'history', 'radios', 'searchHist', 'folders'].forEach(k => { if (!Array.isArray(d[k])) d[k] = []; }); if (!d.counts || typeof d.counts !== 'object') d.counts = {}; return d; };
   async function load(force) {
     if (!tok) return { ok: false, error: 'Sign in first.' };
     if (lib && !force && now() - libAt < 20000) return { ok: true, lib };

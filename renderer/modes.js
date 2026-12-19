@@ -112,28 +112,42 @@
     }
   };
 
-  // ---------- SKBox V2: hero banner + shelves ----------
+  // ---------- SKBox V2: a rail on the left, a cover-flow of your games, the picked game's art as the whole backdrop ----------
   K.modes.v2 = {
     home(root) {
-      hints([['A', 'Open'], ['Y', 'Options'], ['S', 'Settings']]); S.startFn = () => K.go('settings'); S.backFn = null; document.body.classList.add('m-v2'); K.setBg('');
+      hints([['A', 'Open'], ['Y', 'Options'], ['L', 'Previous'], ['R', 'Next'], ['S', 'Settings']]); S.startFn = () => K.go('settings'); S.backFn = null; document.body.classList.add('m-v2'); K.setBg('');
       const wrap = el('div', 'v2home'); root.appendChild(wrap);
-      const p = S.players[0] || S.players[S.active], bar = el('div', 'v2bar'), me = el('div', 'v2me'); me.innerHTML = '<span class="av">' + esc(((p && (p.nick || p.u)) || 'S').slice(0, 1).toUpperCase()) + '</span><span>' + esc(p ? (p.nick || p.u) : 'SKBox') + '</span>'; bar.appendChild(me);
-      const tabs = el('div', 'v2nav'); [['home', 'Home'], ['library', 'Library'], ['store', 'Store'], ['music', 'Music'], ['servers', 'Servers'], ['settings', 'Settings']].forEach(([id, label]) => { const b = nav(el('button', 'v2tab' + (id === 'home' ? ' sel' : ''), label)); b.onclick = () => K.go(id); tabs.appendChild(b); }); bar.appendChild(tabs);
-      const right = el('div', 'v2right'); right.appendChild(statusIcons()); bar.appendChild(right); wrap.appendChild(bar);
-      const hero = el('div', 'v2hero'); hero.innerHTML = '<div class="v2art"></div><div class="v2fade"></div><div class="v2txt"><small></small><h1></h1><p></p><div class="v2btns"></div></div>'; wrap.appendChild(hero);
-      const art = hero.querySelector('.v2art'), tag = hero.querySelector('small'), h1 = hero.querySelector('h1'), pp = hero.querySelector('p'), btns = hero.querySelector('.v2btns'); let heroApp = null;
-      const setHero = a => {
-        heroApp = a; const te = els.find(x => x._app === a), ae = te && te.querySelector('.art'); let bi = ''; try { bi = ae ? (ae.style.backgroundImage || getComputedStyle(ae).backgroundImage) : ''; } catch (_) {}
-        const img = bi && bi.includes('url(') ? bi : ''; art.classList.toggle('noimg', !img); art.style.setProperty('--art', img || (ae && ae.style.background) || a.grad || 'linear-gradient(135deg,#1b2347,#0b1020)');
-        art.style.transform = 'scale(1)'; setTimeout(() => { art.style.transform = 'scale(1.05)'; }, 30);
-        tag.textContent = U.isRunning(a) ? 'Running now' : (S.stats && (S.stats[a.id] || {}).last ? 'Jump back in' : 'Selected'); h1.textContent = a.name || 'SKBox'; pp.textContent = a.lib ? 'Everything you can play or open' : U.playInfo(a);
-      };
-      const play = nav(el('button', 'btn p', '\u25B6 ' + 'Play')), opt = nav(el('button', 'btn', 'Options')); play.onclick = () => (heroApp ? (heroApp.lib ? K.go('library') : U.openApp(heroApp)) : 0); opt.onclick = () => { const t = els.find(x => x._app === heroApp); if (t && t._onopts) t._onopts(); }; btns.append(play, opt);
-      const shelf = el('div', 'v2shelf'); shelf.innerHTML = '<h3>Your games and apps</h3>'; const cards = el('div', 'v2cards'); shelf.appendChild(cards); wrap.appendChild(shelf);
-      const list = U.tiles(), els = list.map(a => { const t = posterTile(a); t._app = a; cards.appendChild(t); t._onfocus = () => { S.lastTileId = a.id || 'lib'; setHero(a); }; return t; });
-      const lp = lastPlayed(); const first = els.find(t => lp && t._app.id === lp.id) || els.find(t => (t._app.id || 'lib') === S.lastTileId) || els[0]; if (first) setHero(first._app);
-      const ws = el('div', 'v2widgets'); K.widgets.list().forEach(w => ws.appendChild(w)); wrap.appendChild(ws);
-      ensureFocus(root, first || play);
+      const back = el('div', 'v2back'); wrap.appendChild(back);
+      // left rail
+      const p = S.players[0] || S.players[S.active], rail = el('div', 'v2rail'); rail.dataset.ngroup = 'rail';
+      rail.appendChild(el('div', 'v2av', esc(((p && (p.nick || p.u)) || 'S').slice(0, 1).toUpperCase())));
+      [['\u2302', 'Home', 'home'], ['\u25A6', 'Library', 'library'], ['\u{1F6D2}', 'Store', 'store'], ['\u266A', 'Music', 'music'], ['\u{1F5A5}', 'Servers', 'servers'], ['\u2699', 'Settings', 'settings']].forEach(([ic, label, id]) => { const b = nav(el('button', 'v2r' + (id === 'home' ? ' sel' : ''), '<i>' + ic + '</i><span>' + label + '</span>')); b.title = label; b.onclick = () => (id === 'home' ? 0 : K.go(id)); rail.appendChild(b); });
+      rail.appendChild(el('div', 'v2sp')); const pw = nav(el('button', 'v2r', '<i>\u23FB</i><span>Power</span>')); pw.onclick = () => K.go('settings', { cat: 'power' }); rail.appendChild(pw); wrap.appendChild(rail);
+      // stage
+      const stage = el('div', 'v2stage'); wrap.appendChild(stage);
+      const top = el('div', 'v2top'); const hr = new Date().getHours(); top.innerHTML = '<div class="v2hi"><small>' + (hr < 5 ? 'Late night' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening') + '</small><b>' + esc(p ? (p.nick || p.u) : 'SKBox') + '</b></div>'; const right = el('div', 'v2right'); right.appendChild(statusIcons()); top.appendChild(right); stage.appendChild(top);
+      const flow = el('div', 'v2flow'); stage.appendChild(flow);
+      const info = el('div', 'v2info'); info.innerHTML = '<small class="v2tag"></small><h1 class="v2name"></h1><p class="v2meta"></p><div class="v2pills"></div>'; stage.appendChild(info);
+      const tag = info.querySelector('.v2tag'), nm = info.querySelector('.v2name'), meta = info.querySelector('.v2meta'), pills = info.querySelector('.v2pills');
+      const list = U.tiles(), els = list.map(a => { const t = posterTile(a); t._app = a; flow.appendChild(t); return t; });
+      let sel = 0; const lp = lastPlayed(); const si = els.findIndex(t => (lp && t._app.id === lp.id) || (t._app.id || 'lib') === S.lastTileId); if (si >= 0) sel = si;
+      const play = nav(el('button', 'btn p', '\u25B6 Play')), opt = nav(el('button', 'btn', 'Options')); pills.append(play, opt);
+      play.onclick = () => { const a = els[sel] && els[sel]._app; if (a) (a.lib ? K.go('library') : U.openApp(a)); }; opt.onclick = () => { const t = els[sel]; if (t && t._onopts) t._onopts(); };
+      function layout() {
+        els.forEach((t, i) => { const d = i - sel, ab = Math.abs(d), sg = Math.sign(d), x = d === 0 ? 0 : sg * (21 + (ab - 1) * 10.5), sc = d === 0 ? 1.15 : Math.max(.62, .95 - ab * .12), ry = d === 0 ? 0 : -sg * Math.min(ab, 2) * 20;
+          t.style.transform = 'translate(-50%,-50%) translateX(' + x + 'vh) rotateY(' + ry + 'deg) scale(' + sc + ')'; t.style.zIndex = String(20 - ab); t.style.opacity = ab > 4 ? '0' : String(Math.max(.25, 1 - ab * .14)); t.style.pointerEvents = ab > 4 ? 'none' : ''; t.style.filter = d === 0 ? '' : 'brightness(' + Math.max(.45, 1 - ab * .16) + ')'; t.classList.toggle('v2sel', d === 0); });
+        const a = els[sel] && els[sel]._app; if (!a) return; S.lastTileId = a.id || 'lib';
+        const ae = els[sel].querySelector('.art'); let bi = ''; try { bi = ae ? (ae.style.backgroundImage || getComputedStyle(ae).backgroundImage) : ''; } catch (_) {}
+        back.style.backgroundImage = bi && bi.includes('url(') ? bi : ''; back.style.background = bi && bi.includes('url(') ? '' : ((ae && ae.style.background) || a.grad || 'linear-gradient(135deg,#1b2347,#0b1020)'); if (bi && bi.includes('url(')) back.style.backgroundImage = bi;
+        tag.textContent = U.isRunning(a) ? 'Running now' : (S.stats && (S.stats[a.id] || {}).last ? 'Jump back in' : (a.lib ? 'Everything' : 'Selected')); nm.textContent = a.name || 'SKBox'; meta.textContent = a.lib ? 'Everything you can play or open' : U.playInfo(a);
+      }
+      function select(i, fo) { sel = Math.max(0, Math.min(els.length - 1, i)); layout(); if (fo !== false && els[sel]) focus(els[sel]); K.snd && K.snd.play && K.snd.play('move'); }
+      els.forEach((t, i) => { t._adjust = dir => select(sel + dir); t._onfocus = () => { if (sel !== i) { sel = i; layout(); } };
+        t.addEventListener('click', e => { if (i !== sel) { e.stopImmediatePropagation(); e.preventDefault(); select(i); } }, true); });
+      S.bumper = a => select(sel + (a === 'prev' ? -1 : 1));
+      flow.addEventListener('wheel', e => { e.preventDefault(); select(sel + (e.deltaY > 0 || e.deltaX > 0 ? 1 : -1)); }, { passive: false });
+      layout(); const ws = el('div', 'v2widgets'); try { K.widgets.list().forEach(w => ws.appendChild(w)); } catch (_) {} stage.appendChild(ws);
+      ensureFocus(root, els[sel] || play);
     }
   };
 

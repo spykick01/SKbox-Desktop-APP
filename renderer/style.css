@@ -541,7 +541,7 @@ body.hasLive .bg{opacity:0!important}
 body.hasLive #shade{background:rgba(0,0,0,.12)!important}
 
 /* ---- mouse and keyboard friendliness ---- */
-#mback{position:fixed;left:1.2rem;top:1rem;z-index:60;display:none;align-items:center;padding:.5rem 1rem;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:inherit;font-weight:700;cursor:pointer;box-shadow:0 6px 16px rgba(0,0,0,.3)}
+#mback{position:fixed;left:1.2rem;bottom:.8rem;z-index:60;display:none;align-items:center;padding:.5rem 1rem;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:inherit;font-weight:700;cursor:pointer;box-shadow:0 6px 16px rgba(0,0,0,.3)}
 #mback:hover{background:var(--a);color:#05221e}
 body.mouse [data-nav]{cursor:pointer}
 body.mouse [data-nav]:hover{filter:brightness(1.12)}

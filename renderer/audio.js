@@ -136,6 +136,25 @@
   P.schedule = function (until) { const m = this.mood; if (!m) return; const sd = 60 / m.bpm / 4; while (this.next < until) { const i = this.i++, bar = Math.floor(i / 16), ch = m.chords[bar % m.chords.length], s = i % 16; try { m.step(this, this.next, i, ch, s); } catch (e) {} this.next += sd; } };
   P.stop = function () { this.mood = null; this.stopBeds(); };
 
+
+  // ---- themed UI sound sets: every theme can sound different (glass bells, forge hits, wood, chiptune, koto, synth, piano, bubbles) ----
+  const SFX = {
+    frost: { w: 'sine', move: [[1568, 0, .05, .07, 1175]], ok: [[1318, 0, .4, .12, 0, 'bell'], [1760, .07, .5, .1, 0, 'bell']], back: [[988, 0, .12, .09, 740]], open: [[1046, 0, .5, .08, 0, 'bell'], [1568, .07, .55, .07, 0, 'bell'], [2093, .14, .6, .05, 0, 'bell']], close: [[1175, 0, .14, .07, 880]], key: [[2200, 0, .02, .04]], error: [[440, 0, .2, .1], [415, .12, .3, .1]], toggle: [[1760, 0, .06, .08], [2349, .05, .1, .07]], boot: [[1046, 0, 2, .1, 0, 'bell'], [1318, .15, 2, .1, 0, 'bell'], [1568, .3, 2, .1, 0, 'bell'], [2093, .45, 2.4, .1, 0, 'bell']] },
+    forge: { w: 'sawtooth', move: [[170, 0, .06, .08, 120]], ok: [[110, 0, .18, .16, 70, 'square'], [220, .05, .22, .1]], back: [[140, 0, .12, .1, 80]], open: [[90, 0, .3, .13, 220], [180, .12, .3, .09, 330]], close: [[300, 0, .16, .09, 110]], key: [[200, 0, .03, .06, 0, 'square']], error: [[95, 0, .25, .16, 0, 'square'], [80, .15, .3, .16, 0, 'square']], toggle: [[160, 0, .07, .1, 0, 'square'], [240, .06, .09, .09, 0, 'square']], boot: [[60, 0, .5, .2, 40, 'square'], [120, .35, .6, .15], [180, .7, .8, .12], [240, 1.05, 1.2, .1]] },
+    woods: { w: 'triangle', move: [[523, 0, .06, .1, 440]], ok: [[392, 0, .25, .13], [587, .08, .3, .11]], back: [[330, 0, .12, .1, 262]], open: [[330, 0, .3, .1], [392, .09, .3, .09], [494, .18, .45, .09]], close: [[440, 0, .14, .09, 294]], key: [[900, 0, .02, .05]], error: [[180, 0, .15, .14], [150, .12, .25, .14]], toggle: [[587, 0, .07, .09], [784, .06, .09, .08]], boot: [[262, 0, .6, .12], [330, .18, .6, .12], [392, .36, .6, .12], [523, .54, .6, .12], [659, .72, 1.2, .12]] },
+    arcade: { w: 'square', move: [[880, 0, .04, .05, 1320]], ok: [[660, 0, .07, .07], [880, .07, .07, .07], [1320, .14, .14, .07]], back: [[660, 0, .08, .06, 330]], open: [[523, 0, .06, .06], [659, .06, .06, .06], [784, .12, .06, .06], [1047, .18, .16, .06]], close: [[784, 0, .1, .06, 392]], key: [[1500, 0, .02, .04]], error: [[220, 0, .12, .08, 110], [165, .14, .2, .08, 80]], toggle: [[988, 0, .05, .06], [1319, .05, .07, .06]], boot: [[262, 0, .1, .07], [330, .1, .1, .07], [392, .2, .1, .07], [523, .3, .1, .07], [659, .4, .1, .07], [784, .5, .3, .07]] },
+    cherry: { w: 'triangle', move: [[698, 0, .08, .09, 622]], ok: [[587, 0, .5, .11, 0, 'bell'], [880, .09, .6, .09, 0, 'bell']], back: [[466, 0, .14, .09, 392]], open: [[440, 0, .45, .09], [523, .1, .45, .08], [659, .2, .5, .08], [880, .3, .7, .07]], close: [[587, 0, .16, .08, 440]], key: [[1200, 0, .02, .04]], error: [[262, 0, .2, .1], [233, .14, .3, .1]], toggle: [[784, 0, .07, .09], [1047, .06, .1, .08]], boot: [[392, 0, 1, .1], [466, .2, 1, .1], [587, .4, 1, .1], [698, .6, 1, .1], [880, .8, 1.6, .1]] },
+    nova: { w: 'sine', move: [[600, 0, .07, .08, 900]], ok: [[440, 0, .3, .1, 660], [660, .08, .4, .09, 990]], back: [[700, 0, .14, .08, 400]], open: [[330, 0, .5, .09, 880], [495, .08, .5, .07, 1320]], close: [[900, 0, .2, .07, 330]], key: [[1400, 0, .02, .04]], error: [[200, 0, .25, .1, 150], [160, .15, .3, .1, 120]], toggle: [[740, 0, .07, .08, 990], [1100, .05, .09, .07]], boot: [[110, 0, 1.4, .1, 880], [165, .2, 1.4, .09, 1320], [220, .4, 1.6, .08, 1760]] },
+    cinema: { w: 'triangle', move: [[466, 0, .07, .08, 392]], ok: [[349, 0, .5, .11, 0, 'bell'], [523, .1, .6, .09, 0, 'bell']], back: [[311, 0, .14, .08, 247]], open: [[262, 0, .6, .09], [330, .1, .6, .08], [392, .2, .6, .08], [523, .3, .9, .07]], close: [[392, 0, .18, .08, 262]], key: [[900, 0, .02, .04]], error: [[155, 0, .25, .12], [131, .15, .35, .12]], toggle: [[523, 0, .08, .08], [659, .06, .1, .08]], boot: [[131, 0, 1.6, .1], [196, .25, 1.6, .09], [262, .5, 1.6, .09], [330, .75, 2.2, .08]] },
+    mint: { w: 'sine', move: [[880, 0, .05, .08, 1100]], ok: [[784, 0, .15, .1, 1046], [1175, .08, .2, .09, 1568]], back: [[880, 0, .1, .08, 660]], open: [[659, 0, .2, .08, 880], [880, .08, .2, .07, 1175], [1319, .16, .3, .06, 1760]], close: [[1046, 0, .12, .07, 784]], key: [[1800, 0, .02, .04]], error: [[330, 0, .14, .1, 247], [294, .12, .2, .1, 220]], toggle: [[1046, 0, .06, .08, 1319], [1568, .05, .08, .07]], boot: [[523, 0, .3, .09, 784], [659, .12, .3, .09, 988], [784, .24, .3, .09, 1175], [1046, .36, .6, .09, 1568]] }
+  };
+  function sfxSet(ctx, dest, id) {
+    const P = SFX[id]; const tone = (f, t, d, type, g, to) => { const o = ctx.createOscillator(), e = ctx.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + d); e.gain.setValueAtTime(0.0001, t); e.gain.exponentialRampToValueAtTime(g, t + 0.006); e.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(e); e.connect(dest); o.start(t); o.stop(t + d + 0.05); };
+    const bell = (f, t, g, d) => { tone(f, t, d, 'sine', g); tone(f * 2.01, t, d * 0.55, 'sine', g * 0.3); };
+    const play = (list, t) => list.forEach(n => (n[5] === 'bell' ? bell(n[0], t + n[1], n[3], n[2]) : tone(n[0], t + n[1], n[2], n[5] || P.w, n[3], n[4] || 0)));
+    const out = {}; ['move', 'ok', 'back', 'open', 'close', 'key', 'error', 'toggle', 'boot'].forEach(k => { out[k] = t => play(P[k], t); }); return out;
+  }
+
   // ---- UI sounds ----
   function ui(ctx, dest) {
     const tone = (f, t, d, type, g, to) => { const o = ctx.createOscillator(), e = ctx.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + d); e.gain.setValueAtTime(0.0001, t); e.gain.exponentialRampToValueAtTime(g, t + 0.006); e.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(e); e.connect(dest); o.start(t); o.stop(t + d + 0.03); };
@@ -155,14 +174,14 @@
   // ---- app wiring (browser only) ----
   if (typeof window === 'undefined' || !window.K) return;
   const K = window.K, S = K.S;
-  let ctx = null, eng = null, uiFx = null, uiGain = null, mGain = null, timer = null, suspended = false, started = false, ext = false, idleMood = null;
+  let sfxPack = '', ctx = null, eng = null, uiFx = null, uiGain = null, mGain = null, timer = null, suspended = false, started = false, ext = false, idleMood = null;
   const st = () => S.settings;
   function init() {
     if (ctx) return true;
     try { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false; ctx = new AC(); } catch (e) { return false; }
     const master = ctx.createGain(); master.connect(ctx.destination);
     uiGain = ctx.createGain(); uiGain.connect(master); mGain = ctx.createGain(); mGain.gain.value = 0; mGain.connect(master);
-    eng = new Engine(ctx, mGain); uiFx = ui(ctx, uiGain); return true;
+    eng = new Engine(ctx, mGain); uiFx = SFX[sfxPack] ? sfxSet(ctx, uiGain, sfxPack) : ui(ctx, uiGain); return true;
   }
   function tick() { if (eng && ctx.state === 'running') eng.schedule(ctx.currentTime + 2.2); }
   function musicOn() { return (st().music !== false || !!idleMood) && !suspended && !ext && !document.hidden; }
@@ -182,6 +201,8 @@
   K.audio = {
     moods: () => Object.keys(MOODS).map(id => [id, MOODS[id].name]),
     apply: applyMusic,
+    setSfxPack(id) { id = SFX[id] ? id : ''; if (id === sfxPack) return; sfxPack = id; if (ctx) uiFx = id ? sfxSet(ctx, uiGain, id) : ui(ctx, uiGain); },
+    sfxPacks: () => Object.keys(SFX),
     setSuspended(v) { suspended = !!v; applyMusic(); },
     idle(id) { idleMood = id && MOODS[id] ? id : null; applyMusic(); },
     setExternal(v) { if (ext !== !!v) { ext = !!v; applyMusic(); } },

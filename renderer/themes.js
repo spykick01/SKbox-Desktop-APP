@@ -76,8 +76,9 @@
   const find = id => K.skins.find(s => s.id === id) || K.skins[0];
   K.skinId = settings => { const id = settings && settings.skin; return K.skins.some(s => s.id === id) ? id : 'glass'; };
   // Applies the chosen theme to the page. Returns its id. For "glass" nothing is set, so the palette and accent pickers work as before.
+  const SFXMAP = { frost: 'frost', magma: 'forge', carbon: 'forge', spirit: 'woods', cabin: 'woods', joycon: 'woods', arcade: 'arcade', console: 'arcade', pixel: 'arcade', atomic: 'arcade', sakura: 'cherry', marsh: 'cherry', v2nova: 'nova', holo: 'nova', xmb: 'nova', v2ember: 'cinema', noir: 'cinema', obsidian: 'cinema', v2mint: 'mint', aqua: 'mint', chrome: 'mint', frostbite: 'frost' };
   const EXTRA = { frost: ['snow', 'frost'], magma: ['sparks', 'flame'], spirit: ['leaves', 'vine'], arcade: ['sparkle', 'ticket'], sakura: ['petals', 'petal'], marsh: ['confetti', 'squircle'], aqua: ['bubbles', 'pill'], holo: ['sparkle', 'hex'], carbon: ['sparks', 'cut'], noir: ['dust', 'film'], blueprint: ['', 'ticks'], joycon: ['', 'joy'], console: ['', 'angle'], chrome: ['sparkle', 'bevel'], atomic: ['bubbles', 'pill'], cabin: ['dust', 'wood'], v2nova: ['sparkle', 'squircle'], v2ember: ['dust', 'bevel'], v2mint: ['bubbles', 'squircle'], candy: ['confetti', 'squircle'], obsidian: ['dust', 'bevel'], redstone: ['sparks', 'block'], deepsea: ['bubbles', 'pill'], pixel: ['', 'block'], hud: ['', 'angle'], tokyo: ['', 'cut'], synth: ['sparkle', 'cut'], xmb: ['sparkle', 'pill'], aurora: ['sparkle', 'pill'] };
-  K.skins.forEach(k => { const e = EXTRA[k.id]; if (e && k.deco === undefined) { k.deco = e[0]; k.frame = e[1]; } });
+  K.skins.forEach(k => { const e = EXTRA[k.id]; if (e && k.deco === undefined) { k.deco = e[0]; k.frame = e[1]; } if (SFXMAP[k.id]) k.sfx = SFXMAP[k.id]; });
   K.applySkin = function (settings) {
     const html = document.documentElement, id = K.skinId(settings), sk = find(id);
     (K._skinVars || []).forEach(k => html.style.removeProperty(k)); K._skinVars = [];
@@ -85,7 +86,7 @@
     html.dataset.radius = (settings && ['sharp', 'soft', 'round'].includes(settings.radius)) ? settings.radius : ''; html.dataset.fonts = (settings && ['serif', 'mono', 'display'].includes(settings.fontStyle)) ? settings.fontStyle : '';
     K.skinScale = sk.scale || 1;
     // what a theme ADDS: the shape of the app tiles (frame) and something floating over the screen (deco)
-    html.dataset.frame = sk.frame || '';
+    html.dataset.frame = sk.frame || ''; try { K.audio && K.audio.setSfxPack && K.audio.setSfxPack((settings && settings.sfxPack) || sk.sfx || ''); } catch (_) {}
     { const want = settings && settings.deco !== undefined && settings.deco !== '' ? settings.deco : (sk.deco || ''); K.setDeco && K.setDeco(settings && (settings.skinFx === false || settings.deco === 'off') ? '' : want, { fps: 30 }); }
     if (id !== 'glass') { html.classList.add('skin-' + id); Object.keys(sk.tokens).forEach(k => { html.style.setProperty(k, sk.tokens[k]); K._skinVars.push(k); }); }
     return id;
