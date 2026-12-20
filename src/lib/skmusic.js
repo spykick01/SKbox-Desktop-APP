@@ -52,6 +52,7 @@ setInterval(function(){if(ready&&pl.getCurrentTime){skplayer.event('tick',{t:pl.
 </script>`;
 
 function create(ctx) {
+  const ym = require('./ytmatch').create({ fetch: ctx.fetch });
   const doFetch = (...a) => (ctx.fetch || fetch)(...a);
   const now = () => Date.now();
   let user = '', tok = null, lib = null, libTime = '', libAt = 0, apiKey = '', savingQ = Promise.resolve(), lastErr = '';
@@ -217,16 +218,32 @@ function create(ctx) {
     removeFrom: (plId, trackId) => mutate(d => { if (plId === 'loved') { d.loved = d.loved.filter(x => x.id !== trackId); return; } const p = d.playlists.find(x => x.id === plId); if (p) p.tracks = (p.tracks || []).filter(x => x.id !== trackId); }).then(r => { emit(true); return r; }),
     rename: (plId, name) => { name = String(name || '').trim().slice(0, 60); if (!name) return Promise.resolve({ ok: false }); return mutate(d => { const p = d.playlists.find(x => x.id === plId); if (p) p.name = name; }); },
     remove: plId => mutate(d => { d.playlists = d.playlists.filter(x => x.id !== plId); }),
-    clearHistory: () => mutate(d => { d.history = []; })
+    clearHistory: () => mutate(d => { d.history = []; }),
+    newFolder: name => { name = String(name || '').trim().slice(0, 40); if (!name) return Promise.resolve({ ok: false, error: 'Give the folder a name.' }); return mutate(d => { d.folders.push({ id: 'fld_' + uid(), name }); }); },
+    renameFolder: (id, name) => { name = String(name || '').trim().slice(0, 40); if (!name) return Promise.resolve({ ok: false }); return mutate(d => { const f = d.folders.find(x => x.id === id); if (f) f.name = name; }); },
+    deleteFolder: id => mutate(d => { d.playlists.forEach(p => { if (p.folder === id) p.folder = null; }); d.folders = d.folders.filter(f => f.id !== id); }),   // playlists inside move back to the library
+    moveToFolder: (plId, folderId) => mutate(d => { const p = d.playlists.find(x => x.id === plId); if (!p) return false; if (folderId && !d.folders.some(f => f.id === folderId)) return false; p.folder = folderId || null; })
   };
+  // a catalog song has no YouTube id yet: find the right upload now (live versions, covers, dupes are skipped)
+  const need = async t => { if (!t || !ym.isPending(t)) return t; const r = await ym.resolve(t); return r; };
 
   async function run(n, a) {
     a = a || {};
+    if (/^mus(Play|PlayNext|AddQueue|Love|NewPlaylist|AddTo|Similar)$/.test(n)) {   // songs picked from search results are matched to a real video first
+      try {
+        if (a.track && ym.isPending(a.track)) { const r = await need(a.track); if (!r) return { ok: false, error: 'Could not find a good version of that song on YouTube.' }; a = Object.assign({}, a, { track: r }); }
+        if (a.queue && a.queue.length) { const i = Math.max(0, Math.min(a.queue.length - 1, +a.start || 0)); if (ym.isPending(a.queue[i])) { const r = await need(a.queue[i]); if (!r) return { ok: false, error: 'Could not find a good version of that song on YouTube.' }; const qq = a.queue.slice(); qq[i] = r; a = Object.assign({}, a, { queue: qq }); } }
+      } catch (e) { return { ok: false, error: 'Could not match that song: ' + String((e && e.message) || e).slice(0, 80) }; }
+    }
     switch (n) {
       case 'musState': return pub();
+      case 'musCatalog': return ym.catalog(a.q, a.limit);
+      case 'musResolve': { const r = await need(a.track); return r ? { ok: true, track: r } : { ok: false, error: 'Could not find a good version of that song on YouTube.' }; }
+      case 'musNewFolder': return lib_.newFolder(a.name); case 'musRenameFolder': return lib_.renameFolder(a.id, a.name);
+      case 'musDeleteFolder': return lib_.deleteFolder(a.id); case 'musMoveToFolder': return lib_.moveToFolder(a.id, a.folder);
       case 'musLogin': { const r = await signIn(a.user, a.pass); if (r.ok) { const l = await load(true); return Object.assign({ ok: true }, pub(), l.ok ? {} : { warn: l.error }); } return r; }
       case 'musLogout': tok = null; user = ''; lib = null; stop(); return { ok: true };
-      case 'musLib': { const r = await load(!!a.force); return r.ok ? { ok: true, user, lib: { playlists: (lib.playlists || []).map(p => ({ id: p.id, name: p.name, count: (p.tracks || []).length, cover: p.cover || ((p.tracks || [])[0] || {}).thumb || '' })), loved: lib.loved, history: lib.history, recent: (lib.history || []).slice(0, 30), searchHist: lib.searchHist, haveKey: !!(lib.apiKey || apiKey) } } : r; }
+      case 'musLib': { const r = await load(!!a.force); return r.ok ? { ok: true, user, lib: { playlists: (lib.playlists || []).map(p => ({ id: p.id, name: p.name, count: (p.tracks || []).length, folder: p.folder || '', cover: p.cover || ((p.tracks || [])[0] || {}).thumb || '' })), folders: (lib.folders || []).map(f => ({ id: f.id, name: f.name })), loved: lib.loved, history: lib.history, recent: (lib.history || []).slice(0, 30), searchHist: lib.searchHist, haveKey: !!(lib.apiKey || apiKey) } } : r; }
       case 'musPlaylist': { const r = await load(); if (!r.ok) return r; if (a.id === 'loved') return { ok: true, id: 'loved', name: 'Loved songs', tracks: lib.loved }; if (a.id === 'history') return { ok: true, id: 'history', name: 'Recently played', tracks: lib.history }; const p = (lib.playlists || []).find(x => x.id === a.id); return p ? { ok: true, id: p.id, name: p.name, tracks: p.tracks || [] } : { ok: false, error: 'That playlist is gone.' }; }
       case 'musSearch': return search(a.q, a.pageToken);
       case 'musPlay': { if (a.queue && a.queue.length) { if (a.shuffle != null) q.shuffle = !!a.shuffle; radioName = ''; return setQueue(a.queue, a.start || 0, a.src || ''); } if (a.track) { radioName = ''; return setQueue([a.track], 0, ''); } return { ok: false }; }

@@ -169,6 +169,7 @@ const roms = require('./lib/roms').create({
 const gameinfo = require('./lib/gameinfo').create({ store, progress: (f, t) => send('info:progress', { found: f, total: t }) });
 // SKServers (Minecraft server hosting) and the App Store.
 let playit = null;   // made right after the servers; the servers tell it when they start and stop
+const skx = require('./lib/skextras').create({ store });
 const servers = require('./lib/servers').create({ store, dir: app.getPath('userData'), send, roots: { shots: path.join(app.getPath('pictures'), 'SKBox'), downloads: app.getPath('downloads'), desktop: app.getPath('desktop'), documents: app.getPath('documents'), data: app.getPath('userData') }, openPath: p => shell.openPath(p), copy: t => { try { require('electron').clipboard.writeText(t); } catch {} }, desktop: () => app.getPath('desktop'),
   resizeIcon: async f => { const img = nativeImage.createFromPath(String(f)); if (img.isEmpty()) return null; const sz = img.getSize(), side = Math.min(sz.width, sz.height), sq = img.crop({ x: Math.floor((sz.width - side) / 2), y: Math.floor((sz.height - side) / 2), width: side, height: side }); return sq.resize({ width: 64, height: 64, quality: 'best' }).toPNG(); },   // Minecraft wants a 64x64 square PNG
   onState: v => { if (playit) playit.onServer(v); },
@@ -189,7 +190,7 @@ const vault = require('./lib/vault').create({ store, dir: app.getPath('userData'
 setInterval(() => { try { vault.tick(game); } catch {} }, 60000).unref();
 const libcheck = require('./lib/libcheck');
 ipcMain.handle('extras:do', async (_e, n, a) => {
-  if (n === 'libScan') return libcheck.check(a && a.apps); n = String(n || ''); let r = await plus.run(n, a); if (r === null) r = await roms.run(n, a); if (r === null) r = await gameinfo.run(n, a); if (r === null) r = await servers.run(n, a); if (r === null) r = await vault.run(n, a); if (r === null) r = await playit.run(n, a); if (r === null) r = await appstore.run(n, a); if (r === null) r = await setupMod.run(n, a); if (r === null) r = await sysmode.run(n, a); if (r === null && n === 'musSignIn') r = await musicSignIn(a && a.user); if (r === null) r = await skmusic.run(n, a); return r !== null ? r : extras.run(n, a); });
+  if (n === 'libScan') return libcheck.check(a && a.apps); n = String(n || ''); let r = await skx.run(n, a); if (r === null) r = await plus.run(n, a); if (r === null) r = await roms.run(n, a); if (r === null) r = await gameinfo.run(n, a); if (r === null) r = await servers.run(n, a); if (r === null) r = await vault.run(n, a); if (r === null) r = await playit.run(n, a); if (r === null) r = await appstore.run(n, a); if (r === null) r = await setupMod.run(n, a); if (r === null) r = await sysmode.run(n, a); if (r === null && n === 'musSignIn') r = await musicSignIn(a && a.user); if (r === null) r = await skmusic.run(n, a); return r !== null ? r : extras.run(n, a); });
 // The main SKBox window must not react to the controller while the SK menu is in front.
 function lockUI() { try { if (win && !win.isDestroyed()) win.webContents.send('input-lock', !!overlayOpen || sysmode.deskOn()); if (helper && helper.ready) helper.padIn(padTest || overlayOpen); sysmode.applyDesk(); } catch {} }
 const splitArgs = s => (String(s || '').match(/"[^"]*"|\S+/g) || []).map(x => x.replace(/^"|"$/g, ''));

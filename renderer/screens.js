@@ -6,6 +6,7 @@
     { id: 'skchat', name: 'SKchat', kind: 'web', url: 'https://sksmpchat.netlify.app/chat', art: 'assets/skchat.png', grad: 'linear-gradient(160deg,#0e4a5c,#0b1020)', tag: 'Chat, calls and friends' },
     { id: 'skmusic', name: 'SKMusic', kind: 'music', url: 'https://sksmpchat.netlify.app/skmusic', art: 'assets/skmusic.png', grad: 'linear-gradient(160deg,#6b1fa0,#14081f)', tag: 'Keeps playing while you game' },
     { id: 'skservers', name: 'SKServers', kind: 'screen', screen: 'servers', art: 'assets/skservers.svg', grad: 'linear-gradient(160deg,#14532d,#052e16)', tag: 'Make and run Minecraft servers' },
+    { id: 'skextras', name: 'SKExtras', kind: 'extras', art: 'assets/skextras.png', grad: 'linear-gradient(160deg,#0c4a6e,#0b1020)', tag: 'Lite apps: servers, music, mic' },
     { id: 'skstore', name: 'SKStore', kind: 'screen', screen: 'store', art: 'assets/skstore.svg', grad: 'linear-gradient(160deg,#1e3a8a,#0b1020)', tag: 'Featured games and apps' },
   ];
   const PACKS = [
@@ -40,7 +41,7 @@
   const GRADS = { grad_dusk: ['#2b1055', '#7a3b8f', '#ff9a8b'], grad_ocean: ['#031a33', '#0a5a8a', '#38d0c9'], grad_ember: ['#1a0a0a', '#7a1f1f', '#ff9b3d'], grad_mint: ['#06201a', '#12805f', '#b8f5c9'], grad_violet: ['#0a0720', '#3d1f8a', '#c18bff'], grad_slate: ['#0d1117', '#2a3341', '#7d8aa3'] };
   const GRADN = { grad_dusk: 'Dusk Glow', grad_ocean: 'Deep Ocean', grad_ember: 'Ember', grad_mint: 'Mint Haze', grad_violet: 'Violet Night', grad_slate: 'Slate' };
   const gradUrl = k => { const c = GRADS[k]; if (!c) return ''; const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='none'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='" + c[0] + "'/><stop offset='.55' stop-color='" + c[1] + "'/><stop offset='1' stop-color='" + c[2] + "'/></linearGradient><radialGradient id='r' cx='.78' cy='.18' r='.65'><stop offset='0' stop-color='#fff' stop-opacity='.22'/><stop offset='1' stop-color='#fff' stop-opacity='0'/></radialGradient><radialGradient id='q' cx='.1' cy='.95' r='.7'><stop offset='0' stop-color='" + c[2] + "' stop-opacity='.35'/><stop offset='1' stop-color='" + c[2] + "' stop-opacity='0'/></radialGradient></defs><rect width='1600' height='900' fill='url(#g)'/><rect width='1600' height='900' fill='url(#r)'/><rect width='1600' height='900' fill='url(#q)'/></svg>"; return 'data:image/svg+xml,' + encodeURIComponent(svg); };
-  const bgUrl = k => k.startsWith('live_') ? (K.liveThumb ? K.liveThumb(k.slice(5)) : '') : k.startsWith('grad_') ? gradUrl(k) : 'assets/bg/' + k + '.jpg';
+  const bgUrl = k => k.startsWith('vid_') ? 'assets/bg/' + k + '.jpg' : k.startsWith('live_') ? (K.liveThumb ? K.liveThumb(k.slice(5)) : '') : k.startsWith('grad_') ? gradUrl(k) : 'assets/bg/' + k + '.jpg';
   const NEWBG = [['px_plains', 'Pixel Plains', 'pixel', '#ffffff'], ['px_night', 'Pixel Night', 'space', '#e8ecff'], ['px_nether', 'The Nether', 'campfire', '#ff9a4a'], ['px_end', 'The End', 'space', '#e3c9ff'], ['px_cave', 'Deep Cave', 'lofi', '#ffe08a'], ['px_ocean', 'Pixel Ocean', 'ocean', '#cfeeff'], ['px_snow', 'Snowy Hills', 'dream', '#ffffff'], ['px_desert', 'Desert Dusk', 'west', '#ffe3a8'],
     ['px_village', 'Village at Night', 'lofi', '#ffe9b0'], ['px_lake', 'Sunset Lake', 'dream', '#ffd9b8'], ['neb_space', 'Nebula', 'space', '#e9d8ff'],
     ['px_jungle', 'Jungle Canopy', 'forest', '#e8ffc8'], ['px_volcano', 'Volcano', 'campfire', '#ffc27a'], ['px_mushroom', 'Mushroom Island', 'dream', '#ffe0f4'], ['mesh_ribbons', 'Aurora Ribbons', 'space', '#d8fff0'], ['mesh_topo', 'Topography', 'lofi', '#bff5e6'], ['mesh_synth', 'Retro Sunset', 'neon', '#ffd0f0'],
@@ -48,7 +49,7 @@
   NEWBG.forEach(([k, n, m, c]) => { BGS.push([k, n]); BGMOOD[k] = m; FXCOL[k] = c; });
   // live (animated) backgrounds come first in the picker
   const LIVEBG = [['aurora', 'space', '#d8fff0'], ['nebula', 'space', '#e9d8ff'], ['warp', 'space', '#cfe0ff'], ['waves', 'dream', '#ffd6c0'], ['bokeh', 'dream', '#ffd0f0'], ['grid', 'neon', '#ffc0f0'], ['rain', 'lofi', '#bcd6ff'], ['fireflies', 'forest', '#eaffb0'], ['embers', 'campfire', '#ffb070'], ['snow', 'lofi', '#ffffff'], ['lava', 'jazz', '#ffc27a'], ['code', 'neon', '#b8ffd0'], ['sakura', 'dream', '#ffd0e4'], ['deepsea', 'ocean', '#bfeaff'], ['city', 'neon', '#ffc0e8'], ['storm', 'lofi', '#c8d6ff'], ['fireworks', 'dream', '#ffe0a0'], ['sunrise', 'dream', '#fff0c0'], ['galaxy', 'space', '#ffe6c0'], ['dunes', 'west', '#ffd0b0'], ['mesh', 'dream', '#ffffff'], ['autumn', 'campfire', '#ffcf90'], ['hexgrid', 'space', '#9ffff0'], ['bubbles', 'ocean', '#ffffff']];
-  BGS.splice(1, 0, ...LIVEBG.map(([n]) => ['live_' + n, (K.liveNames && K.liveNames[n]) || n])); LIVEBG.forEach(([n, m, c]) => { BGMOOD['live_' + n] = m; FXCOL['live_' + n] = c; });
+  BGS.splice(1, 0, ['vid_ducks', 'Floating Ducks (video)']); BGMOOD['vid_ducks'] = 'lofi'; FXCOL['vid_ducks'] = '#fff3b0'; BGS.splice(1, 0, ...LIVEBG.map(([n]) => ['live_' + n, (K.liveNames && K.liveNames[n]) || n])); LIVEBG.forEach(([n, m, c]) => { BGMOOD['live_' + n] = m; FXCOL['live_' + n] = c; });
   Object.assign(GRADS, { grad_rose: ['#2a0a1a', '#a02060', '#ffb3c8'], grad_gold: ['#1a1206', '#8a6a12', '#ffe28a'], grad_ice: ['#061a2a', '#2a7ab0', '#e0f6ff'], grad_lime: ['#0a1a06', '#4a8a1a', '#e6ff8a'], grad_plum: ['#1a0620', '#6a1f7a', '#ff9bd6'], grad_coal: ['#050505', '#1a1a22', '#3a3a4a'], grad_sky: ['#0a1a4a', '#3a7be0', '#bfe3ff'], grad_peach: ['#3a1a1a', '#e0705a', '#ffe2b8'] });
   Object.assign(GRADN, { grad_rose: 'Rose', grad_gold: 'Gold Rush', grad_ice: 'Glacier', grad_lime: 'Lime Zest', grad_plum: 'Plum', grad_coal: 'Coal', grad_sky: 'Clear Sky', grad_peach: 'Peach' });
   Object.assign(BGMOOD, { grad_rose: 'dream', grad_gold: 'jazz', grad_ice: 'ocean', grad_lime: 'forest', grad_plum: 'neon', grad_coal: 'lofi', grad_sky: 'dream', grad_peach: 'west' });
@@ -147,6 +148,7 @@
   function applyWall() {
     const b = S.settings.bg || 'dynamic'; let url = '';
     if (window.K.setLive) window.K.setLive(b.startsWith('live_') ? b.slice(5) : '', { fps: S.settings.liveFps === 60 ? 60 : 30 });
+    if (window.K.setVideoBg) window.K.setVideoBg(b.startsWith('vid_') ? b : '');
     if (b.startsWith('file:')) url = fileUrl(b.slice(5)); else if (b.startsWith('live_')) url = ''; else if (b !== 'dynamic') url = bgUrl(b);
     window.K.setWall(url); const fx = $('#fx'); if (fx) fx.style.setProperty('--fx', FXCOL[b] || FXCOL.dynamic);
   }
@@ -238,7 +240,7 @@
   sk.on('queue:next', q => { if (!q || S.game || ['boot', 'start', 'welcome', 'profiles'].includes(S.screen)) return; const a = allApps().find(x => x.id === q.id); if (!a) return; confirm('Up next: ' + a.name, 'It is first in your Up next list. Start it now?', 'Play', () => openApp(a), false); });
   const infoLine = a => { const i = (S.infoMap || {})[a.id]; return i && i.genres && i.genres.length ? i.genres.slice(0, 2).join(' / ') + (i.released ? ' \u00B7 ' + String(i.released).slice(-4) : '') : ''; };
   // a friendly one-line description of an app that never shows its file path
-  const kindLine = a => { if (a.tag) return a.tag; if (a.kind === 'web') return 'Web app'; if (a.kind === 'music') return 'Music'; if (a.kind === 'screen') return 'SKBox app'; if (a.sys) return String(a.sys); const e = String(a.exe || ''); if (/^steam:|store\.steampowered|steam:\/\//i.test(e) || a.src === 'steam') return 'Steam game'; if (/^com\.epicgames|epicgames/i.test(e) || a.src === 'epic') return 'Epic game'; if (/^[a-z][a-z0-9+.-]*:\/\//i.test(e)) return a.src || 'Game launcher'; if (/\.lnk$/i.test(e)) return 'Shortcut'; return 'PC game'; };
+  const kindLine = a => { if (a.tag) return a.tag; if (a.kind === 'web') return 'Web app'; if (a.kind === 'music') return 'Music'; if (a.kind === 'screen' || a.kind === 'extras') return 'SKBox app'; if (a.sys) return String(a.sys); const e = String(a.exe || ''); if (/^steam:|store\.steampowered|steam:\/\//i.test(e) || a.src === 'steam') return 'Steam game'; if (/^com\.epicgames|epicgames/i.test(e) || a.src === 'epic') return 'Epic game'; if (/^[a-z][a-z0-9+.-]*:\/\//i.test(e)) return a.src || 'Game launcher'; if (/\.lnk$/i.test(e)) return 'Shortcut'; return 'PC game'; };
   const descLine = a => { const i = (S.infoMap || {})[a.id]; const d = i && (i.short || i.description || i.about); return d ? String(d).replace(/<[^>]+>/g, '').slice(0, 150) + (String(d).length > 150 ? '\u2026' : '') : ''; };
   const playInfo = a => { const x = (S.stats || {})[a.id]; if (!x || (!x.ms && !x.last)) return a.kind ? '' : [infoLine(a), 'Not played yet'].filter(Boolean).join(' \u00B7 '); return [infoLine(a), x.ms ? fmtPlay(x.ms) : '', x.last ? 'last ' + fmtAgo(x.last) : ''].filter(Boolean).join(' \u00B7 '); };
   const topGenres = () => { const c = {}; Object.values(S.infoMap || {}).forEach(i => (i.genres || []).forEach(g => { c[g] = (c[g] || 0) + 1; })); return Object.keys(c).filter(g => c[g] >= 2).sort((a, b) => c[b] - c[a]).slice(0, 8); };
@@ -250,6 +252,7 @@
     else if (a.cover && a.fit === 'icon') art = '<div class="art" style="background:' + gradFor(a.name) + '"><img src="' + esc(fileUrl(a.cover)) + '" alt="" style="width:34%;image-rendering:auto"></div>';
     else if (a.cover && a.fit === 'fit') art = '<div class="art fitart" style="--img:url(\'' + fileUrl(a.cover) + '\')"><img src="' + esc(fileUrl(a.cover)) + '" alt=""></div>';
     else if (a.cover) art = '<div class="art" style="background-image:url(\'' + fileUrl(a.cover) + '\')"></div>';
+    else if (a.art && document.documentElement.dataset.icons === 'duck' && K.duckIcons && K.duckIcons[a.id]) art = '<div class="art duckart" style="background-image:url(' + K.duckIcons[a.id] + ')"></div>';
     else if (a.art) art = '<div class="art" style="background:' + a.grad + '"><img src="' + a.art + '" alt=""></div>';
     else art = '<div class="art" style="background:' + gradFor(a.name) + '"><span class="ltr">' + esc((a.name || '?')[0].toUpperCase()) + '</span></div>';
     if (!a.add && !a.lib && isRunning(a)) art += '<span class="badge run">\u25CF Running</span>';
@@ -530,10 +533,18 @@
     if (S.screen === 'home' && !S.players[1] && a === 'start') { const p1 = K.padIndexOf(0); if (idx !== p1 && K.pads().length > 1) { K.assignPads(p1, idx); go('profiles', { slot: 1 }); } }
   };
   const activeUser = () => (S.players[S.active] || S.players[0] || { u: 'guest' }).u;
+  // SKExtras: separate, lightweight apps that share SKBox's servers and SKMusic account
+  async function openExtras() {
+    const st = await sk.extras.do('sxStatus');
+    const go2 = async app => { const r = await sk.extras.do('sxLaunch', { app }); if (!r || !r.ok) toast((r && r.error) || 'Could not open SKExtras'); else toast('Opening\u2026'); };
+    if (!st || !st.found) return menu('SKExtras is not installed yet', [{ label: 'I already have it: find SKExtras.exe\u2026', fn: async () => { const f = await sk.pickFile('exe'); if (!f) return; const r = await sk.extras.do('sxSetPath', { path: f }); toast(r && r.ok ? 'Found it' : ((r && r.error) || 'Could not use that file')); } }, { label: 'How to get it', fn: () => toast('Install SKExtras-Setup from its release, then open this tile again.') }]);
+    menu('SKExtras', [{ label: 'SKServers LITE', fn: () => go2('servers') }, { label: 'SKMusic LITE', fn: () => go2('music') }, { label: 'SKMic', fn: () => go2('mic') }, { label: 'Open SKExtras (install, update, move apps)', fn: () => go2('hub') }]);
+  }
   async function openApp(a) {
     if (a.kind) { sk.stats.touch(a.id); (S.stats = S.stats || {})[a.id] = Object.assign({ ms: 0, n: 0 }, S.stats[a.id], { last: Date.now() }); }
     if (a.kind === 'screen') { go(a.screen); return; }
     if (a.kind === 'music') { go('music'); return; }
+    if (a.kind === 'extras') { openExtras(); return; }
     if (a.kind === 'web') { go('web', { app: a }); return; }
     const payload = replace => ({ id: a.id, name: a.name, exe: a.exe, args: a.args, cover: a.cover, fs: a.fs || 'auto', compat: !!a.compat, replace: !!replace });
     const run = async replace => { const stop = K.loading ? K.loading.show({ title: a.name, cover: a.cover ? fileUrl(a.cover) : '', grad: gradFor(a.name), what: 'Launching' }) : busy('Launching ' + a.name + '\u2026'); const r = await sk.launch(payload(replace)); setTimeout(stop, 700); if (!r.ok) toast(r.error || 'Could not launch.'); };
@@ -655,6 +666,7 @@
 
   // ---------- settings ----------
   const NEWS = [
+    ['SKExtras, Ducky Pond and menu sounds', 'New SKExtras tile: separate lightweight apps (SKServers LITE, SKMusic LITE, SKMic) that use the same servers and SKMusic account as SKBox. New theme Ducky Pond with your floating-ducks video as a live background, duck icons, duck cursor, drifting ducks and quack sounds, plus Ducky Pond and Duck Cove packs. Settings > Backgrounds & sound > Menu sounds lets you pick the UI sound set for any theme (new: Duck quacks, Pop, Singing bowl, Robot). SKMusic: playlists in folders, search shows clean songs and finds the right YouTube version when you play.'],
     ['V2 redesigned, packs that change everything', 'SKBox V2 is now a rail plus a 3D cover-flow with the selected game as the backdrop. Themes bring their own sounds, cursor, icon colors, panel decorations and page transitions, and theme packs also pick the home layout and loading screen. SKMusic always shows song pictures. The mouse Back button no longer covers titles.'],
     ['SKBox V2, theme packs, themes that add things, a new SKMusic', 'SKBox V2 is a full redesign with its own themes. Theme packs set the theme, live background, music, decorations and tile shapes in one go (5 for V1, 3 for V2). Themes now add falling snow, petals and sparks and give app tiles their own shapes. Twelve more live backgrounds, a redesigned SKMusic, better mouse and keyboard use, and Home from the SK menu works over fullscreen Cemu.'],
     ['Live backgrounds, eight more themes, Project mode fixes', 'Twelve animated backgrounds (Settings > Backgrounds > Live), eight more themes, an SFTP host box that understands sftp://host:2022, and Project mode that tries three ways to switch the screen and tells you what Windows said.'],
@@ -785,12 +797,20 @@
     } else if (id === 'cozy') {
       h('Backgrounds & sound'); sub('Pick a wallpaper. The music and sounds are made inside SKBox, so they work offline.');
       pane.appendChild(toggle('Smoother live backgrounds', 'Draws live backgrounds at 60 frames per second instead of 30. Looks nicer, uses a little more of the graphics card.', S.settings.liveFps === 60, v => { S.settings.liveFps = v ? 60 : 30; saveSettings(); window.K.setLiveFps && window.K.setLiveFps(S.settings.liveFps); }));
+      { // UI sounds: follow the theme, or pick any set
+        const NAMES = { frost: 'Glass bells', forge: 'Forge hits', woods: 'Wooden', arcade: 'Chiptune', cherry: 'Koto', nova: 'Space synth', cinema: 'Piano', mint: 'Bubbles', duck: 'Duck quacks', pop: 'Pop', zen: 'Singing bowl', robot: 'Robot' };
+        h('Menu sounds'); sub('Every theme has its own sounds. Pick one here to use it with any theme.');
+        const sg = el('div', 'bgrid'); const cs = S.settings.sfxPack || '';
+        const mk = (id, name) => { const b = nav(el('button', 'bgt dyn' + (cs === id ? ' sel' : ''), '<small>' + esc(name) + '</small>')); b.onclick = () => { S.settings.sfxPack = id; saveSettings(); try { window.K.audio.setSfxPack(id || ((window.K.skins.find(x => x.id === S.settings.skin) || {}).sfx || '')); window.K.audio.play && window.K.audio.play('ok'); } catch (_) {} [...sg.children].forEach(x => x.classList.remove('sel')); b.classList.add('sel'); }; sg.appendChild(b); };
+        mk('', 'Follow my theme'); (window.K.audio && window.K.audio.sfxPacks ? window.K.audio.sfxPacks() : []).forEach(id => mk(id, NAMES[id] || id)); pane.appendChild(sg);
+        h('Backgrounds');
+      }
       const grid = el('div', 'bgrid'), cur = S.settings.bg || 'dynamic';
       let lastGrp = '';
       const v2ui = S.settings.uiMode === 'v2'; if (v2ui) pane.appendChild(el('div', 'sub', 'SKBox V2 has its own backgrounds: the live ones.'));
       BGS.forEach(([key, name]) => {
-        if (v2ui && key !== 'dynamic' && !key.startsWith('live_')) return;
-        const grp = key === 'dynamic' ? '' : key.startsWith('live_') ? 'Live (animated)' : key.startsWith('px_') ? 'Pixel worlds' : (key.startsWith('mesh_') || key.startsWith('neb_')) ? 'Soft glow' : key.startsWith('grad_') ? 'Gradients' : 'Scenes';
+        if (v2ui && key !== 'dynamic' && !key.startsWith('live_') && !key.startsWith('vid_')) return;
+        const grp = key === 'dynamic' ? '' : (key.startsWith('live_') || key.startsWith('vid_')) ? 'Live (animated)' : key.startsWith('px_') ? 'Pixel worlds' : (key.startsWith('mesh_') || key.startsWith('neb_')) ? 'Soft glow' : key.startsWith('grad_') ? 'Gradients' : 'Scenes';
         if (grp !== lastGrp && grp) { const gh = el('div', 'bggrp', esc(grp)); grid.appendChild(gh); } lastGrp = grp;
         const b = nav(el('button', 'bgt' + (key === 'dynamic' ? ' dyn' : '') + (cur === key ? ' sel' : ''), key === 'dynamic' ? 'Dynamic<br>(follows the app you pick)' : '<small>' + esc(name) + '</small>'));
         if (key !== 'dynamic') b.style.backgroundImage = 'url("' + bgUrl(key) + '")';

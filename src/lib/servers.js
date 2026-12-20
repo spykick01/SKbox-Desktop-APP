@@ -108,6 +108,13 @@ function create(ctx) {
     try { fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(indexFile + '.tmp', JSON.stringify({ v: 1, servers: a })); fs.renameSync(indexFile + '.tmp', indexFile); } catch (_) {}
     a.forEach(s => { try { const d = dirOf(s); if (!fs.existsSync(d)) return; const j = JSON.stringify(sidecarOf(s)); if (sideCache[s.id] !== j) { fs.writeFileSync(path.join(d, SIDE), j); sideCache[s.id] = j; } } catch (_) {} });
   }
+  // SKBox and SKServers LITE share the same servers. A small lock file in the server folder says which app is running it,
+  // so the second app shows "running in SKBox" instead of starting a second copy on the same world.
+  const APPNAME = ctx.appName || 'SKBox', lockFile = s => path.join(dirOf(s), '.sk-running.json');
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); } };
+  const lockedBy = s => { try { const j = JSON.parse(fs.readFileSync(lockFile(s), 'utf8')); if (j && j.pid && j.pid !== process.pid && alive(j.pid)) return j; } catch {} return null; };
+  const lockSet = (s, pid) => { try { fs.writeFileSync(lockFile(s), JSON.stringify({ pid: process.pid, app: APPNAME, t: Date.now() })); } catch {} };
+  const lockClear = s => { try { const j = JSON.parse(fs.readFileSync(lockFile(s), 'utf8')); if (j && j.pid === process.pid) fs.unlinkSync(lockFile(s)); } catch {} };
   const rt = id => runtime[id] || (runtime[id] = { state: 'stopped', players: new Set(), log: [], restarts: [] });
   const stateOf = id => rt(id).state;
   const typeOf = s => { if (s.type === 'custom') { const d = s.plugDir || null; return { name: 'Imported', blurb: 'A server you brought from somewhere else.', dir: d, loaders: d === 'mods' ? ['fabric'] : ['paper', 'spigot', 'bukkit'], spiget: d === 'plugins' }; } return TYPES[s.type] || TYPES.vanilla; };
@@ -199,7 +206,7 @@ function create(ctx) {
   const portFree = port => new Promise(res => { const s = net.createServer(); s.once('error', () => res(false)); s.once('listening', () => s.close(() => res(true))); s.listen(port, '0.0.0.0'); });
   const lanIps = () => { const o = []; const n = os.networkInterfaces(); Object.keys(n).forEach(k => (n[k] || []).forEach(a => { if (a.family === 'IPv4' && !a.internal && !/^169\.254\./.test(a.address)) o.push(a.address); })); return o; };
   const iconOf = s => { try { const f = path.join(dirOf(s), 'server-icon.png'); return fs.existsSync(f) ? f : ''; } catch { return ''; } };
-  const view = s => { const r = rt(s.id); return Object.assign({}, s, { icon: iconOf(s), inPlace: !!s.path && !s.own, own: !!s.own, drive: driveOf(dirOf(s)), missing: !fs.existsSync(dirOf(s)),  state: r.state, players: Array.from(r.players), startedAt: r.startedAt || 0, tps: r.tps != null && r.proc ? r.tps : null, maxPlayers: r.maxPlayers || 0, stats: r.stats ? { cpu: r.stats.cpu, mem: r.stats.mem } : null, error: r.err || '', progress: r.prog || null, pendingCount: Object.keys(s.pending || {}).length, typeName: typeOf(s).name, pluginDir: typeOf(s).dir, canPlugins: !!typeOf(s).dir, mc: s.version }); };
+  const view = s => { const r = rt(s.id); return Object.assign({}, s, { icon: iconOf(s), inPlace: !!s.path && !s.own, own: !!s.own, drive: driveOf(dirOf(s)), missing: !fs.existsSync(dirOf(s)),  state: r.state === 'stopped' && lockedBy(s) ? 'external' : r.state, external: (r.state === 'stopped' && lockedBy(s)) ? lockedBy(s).app : '', players: Array.from(r.players), startedAt: r.startedAt || 0, tps: r.tps != null && r.proc ? r.tps : null, maxPlayers: r.maxPlayers || 0, stats: r.stats ? { cpu: r.stats.cpu, mem: r.stats.mem } : null, error: r.err || '', progress: r.prog || null, pendingCount: Object.keys(s.pending || {}).length, typeName: typeOf(s).name, pluginDir: typeOf(s).dir, canPlugins: !!typeOf(s).dir, mc: s.version }); };
   const list = () => ({ ok: true, root, base, list: read().map(view), ips: lanIps(), totalMB: Math.round(os.totalmem() / 1048576), freeMB: Math.round(os.freemem() / 1048576) });
   const emit = id => { const s = find(id); if (s) { const v = view(s); send('sks:state', v); if (ctx.onState) { try { ctx.onState(v); } catch (_) {} } } };
   const note = (title, body) => { try { ctx.notify && ctx.notify(title, body); } catch (_) {} };
@@ -249,6 +256,7 @@ function create(ctx) {
   async function start(id) {
     const s = find(id); if (!s) return { ok: false, error: 'That server is gone.' }; const R = rt(id);
     if (['starting', 'running', 'stopping', 'installing'].includes(R.state)) return { ok: false, error: 'It is already ' + R.state + '.' };
+    { const lk = lockedBy(s); if (lk) return { ok: false, error: 'This server is already running in ' + lk.app + '. Stop it there first, or manage it from there.' }; }
     const dir = dirOf(s); if (!fs.existsSync(dir)) return { ok: false, error: 'The server folder is missing (' + dir + '). If you moved it, use Locate folder.' }; const jar = s.jar || 'server.jar'; if (!fs.existsSync(path.join(dir, jar))) return { ok: false, error: jar + ' is missing from the server folder.' + (s.type === 'custom' ? '' : ' Use Update server software to download it again.') };
     if (!(await portFree(s.port))) return { ok: false, error: 'Port ' + s.port + ' is already in use on this PC. Another server or program has it. Change the port in Settings.' };
     applyPending(id); R.players = new Set(); R.startedAt = 0; const token = R.startToken = (R.startToken || 0) + 1; setState(id, 'starting');
@@ -256,12 +264,12 @@ function create(ctx) {
     if (R.startToken !== token) return { ok: true, cancelled: true };   // Stop was pressed while Java was still downloading
     const args = ['-Xms' + Math.min(s.ram, 1024) + 'M', '-Xmx' + s.ram + 'M', '-Dfile.encoding=UTF-8'].concat(String(s.jvm || '').split(/\s+/).filter(Boolean), ['-jar', jar, 'nogui']);
     let proc; try { proc = (ctx.spawn || cp.spawn)(j.path, args, { cwd: dir, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { setState(id, 'crashed', 'Could not start Java.'); return { ok: false, error: R.err }; }
-    R.proc = proc; R.stopping = false; R.maxPlayers = maxPlayersOf(dir); startSampler(id, proc); pushLog(id, ['[SKServers] Starting ' + s.name + ' (' + typeOf(s).name + ' ' + s.version + ', ' + Math.round(s.ram / 1024 * 10) / 10 + ' GB)\u2026']);
+    R.proc = proc; lockSet(s); R.stopping = false; R.maxPlayers = maxPlayersOf(dir); startSampler(id, proc); pushLog(id, ['[SKServers] Starting ' + s.name + ' (' + typeOf(s).name + ' ' + s.version + ', ' + Math.round(s.ram / 1024 * 10) / 10 + ' GB)\u2026']);
     const feed = () => { let buf = ''; return d => { buf += stripAnsi(d.toString('utf8')); const parts = buf.split('\n'); buf = parts.pop(); const lines = parts.map(l => l.slice(0, 2000)).filter(l => l.length); if (lines.length) { lines.forEach(l => watchLine(id, l)); const show = R.tpsAsk && Date.now() - R.tpsAsk < 5000 ? lines.filter(l => !TPS_RE.test(l)) : lines; if (show.length) pushLog(id, show); } }; };
     if (proc.stdout) proc.stdout.on('data', feed()); if (proc.stderr) proc.stderr.on('data', feed()); if (proc.stdin) proc.stdin.on('error', () => {});
     proc.on('error', e => { stopSampler(id); R.proc = null; setState(id, 'crashed', 'Could not start Java: ' + String(e.message).slice(0, 100)); });
     proc.on('exit', code => {
-      clearTimeout(R.killT); stopSampler(id); R.proc = null; R.players = new Set(); R.startedAt = 0; const wasStopping = R.stopping; R.stopping = false;
+      lockClear(s); clearTimeout(R.killT); stopSampler(id); R.proc = null; R.players = new Set(); R.startedAt = 0; const wasStopping = R.stopping; R.stopping = false;
       pushLog(id, ['[SKServers] The server ' + (wasStopping ? 'stopped.' : 'closed (exit code ' + code + ').')]);
       if (wasStopping || code === 0) { applyPending(id); setState(id, 'stopped'); const w = R.waiters; R.waiters = []; (w || []).forEach(f => f()); const sv = find(id); if (sv && sv.backupOnStop && worlds(sv).length) backup(id).then(b => { pushLog(id, ['[SKServers] ' + (b.ok ? 'Backup saved: ' + b.file : 'Backup failed: ' + b.error)]); if (!b.ok) note(sv.name, 'The automatic backup did not work.'); }); return; }
       evt(id, 'crash', 'The server closed unexpectedly (exit code ' + code + ')'); const known = R.err; setState(id, 'crashed', known || 'The server closed unexpectedly (exit code ' + code + '). Check the console.'); const w = R.waiters; R.waiters = []; (w || []).forEach(f => f());

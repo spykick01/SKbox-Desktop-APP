@@ -27,6 +27,7 @@
       step: (p, w, h, t, d) => { p.y += p.v * d; p.x += Math.sin(t + p.p) * .8 * d; p.rot += p.rs * d; if (p.y > h + 10) { p.y = -10; p.x = rnd(0, w); } }, draw: (c, p) => { c.save(); c.translate(p.x, p.y); c.rotate(p.rot); c.fillStyle = 'hsla(' + p.c + ',90%,62%,.85)'; c.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); c.restore(); } }
   };
   K.decoNames = Object.keys(E);
+  K.addDeco = (n, d) => { E[n] = d; K.decoNames = Object.keys(E); };
   let cv = null, cx = null, cur = '', parts = [], raf = 0, last = 0, W = 0, H = 0, t0 = 0, fps = 30;
   function size() { if (!cv) return; W = window.innerWidth; H = window.innerHeight; if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; if (cur) parts = mk(E[cur].n, () => E[cur].init(W, H)); } }
   function loop(ts) { raf = requestAnimationFrame(loop); if (!cur || document.hidden) return; if (ts - last < 1000 / fps - 2) return; const d = Math.min(3, (ts - last) / 16.7 || 1); last = ts; const t = (ts - t0) / 1000, e = E[cur]; cx.clearRect(0, 0, W, H); for (const p of parts) { e.step(p, W, H, t, d); e.draw(cx, p, W, H, t); } }
