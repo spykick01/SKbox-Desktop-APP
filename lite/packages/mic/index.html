@@ -1,0 +1,94 @@
+<!doctype html><html><head><meta charset="utf-8"><title>SKMic</title><link rel="stylesheet" href="lite.css">
+<style>
+:root{--ac:#f97316;--ac2:#ea580c;--acT:#2a1203}
+body{overflow:auto}#w{padding:18px;display:flex;flex-direction:column;gap:14px;max-width:560px;margin:auto}
+#pw{width:100%;padding:16px;font-size:16px;font-weight:800;border-radius:12px}#pw.on{background:var(--ac);color:var(--acT)}
+.meter{height:16px;background:#0a0d11;border:1px solid var(--line);border-radius:8px;position:relative;overflow:hidden}
+.meter i{position:absolute;left:0;top:0;bottom:0;width:0;background:linear-gradient(90deg,#22c55e 0 70%,#eab308 70% 90%,#ef4444 90%)}
+.meter u{position:absolute;top:0;bottom:0;width:2px;background:#fff;opacity:.85}
+.meter.cl{border-color:#ef4444}
+.g2{display:grid;grid-template-columns:120px 1fr 56px;gap:8px;align-items:center}.g2 span.v{text-align:right;color:var(--tx2);font-variant-numeric:tabular-nums}
+#mu{width:100%;padding:14px;border-radius:12px;font-weight:800}#mu.m{background:#7f1d1d;color:#fff}
+select{width:100%}
+</style></head><body><div id="w">
+<div class="row"><div><div class="h1">SKMic</div><div class="sm mut">Hear yourself, set the level, mute with a hotkey.</div></div><div class="sp"></div><span class="pill" id="pl">Off</span></div>
+<button id="pw" data-nav data-nav-first>Turn microphone on</button>
+<div class="card col"><div class="row"><span class="b">Level</span><div class="sp"></div><span class="sm mut" id="pk">–</span></div><div class="meter" id="mt"><i id="mi"></i><u id="gu"></u></div><div class="sm mut" id="gs"></div></div>
+<button id="mu" data-nav>Mute</button>
+<div class="card col"><div class="h2">Devices</div>
+ <div class="g2"><span>Microphone</span><select id="di" data-nav></select><span></span><span>Hear me on</span><select id="do" data-nav></select><span></span><span>Send to</span><select id="ds" data-nav><option value="">Nothing (only I hear it)</option></select><span></span></div>
+ <div class="sm mut" id="cableNote"></div></div>
+<div class="card col"><div class="h2">Sound</div>
+ <label class="row"><input type="checkbox" id="hm" data-nav> Hear myself (use headphones, or it will feed back)</label>
+ <div class="g2"><span>Mic gain</span><input type="range" id="gn" min="-20" max="30" step="1" data-nav><span class="v" id="gnv"></span>
+ <span>My volume</span><input type="range" id="mv" min="0" max="100" data-nav><span class="v" id="mvv"></span>
+ <span>Noise gate</span><input type="range" id="gt" min="-80" max="-20" step="1" data-nav><span class="v" id="gtv"></span>
+ <span>Low cut</span><input type="range" id="lc" min="0" max="300" step="10" data-nav><span class="v" id="lcv"></span></div>
+ <label class="row"><input type="checkbox" id="lm" data-nav> Limiter (stops sudden loud peaks)</label></div>
+<div class="card col"><div class="h2">Mute and overlay</div>
+ <div class="sm mut" id="hk">Hotkey: …</div>
+ <label class="row"><input type="checkbox" id="wm" data-nav> Also mute the Windows microphone (every app, even without SKMic's send)</label>
+ <div class="row wrap"><button id="ov" data-nav>Show overlay</button><select id="oc" data-nav style="width:auto"><option value="tr">Top right</option><option value="tl">Top left</option><option value="br">Bottom right</option><option value="bl">Bottom left</option></select><label class="row sm"><input type="checkbox" id="ot" data-nav> Click-through</label></div>
+ <div class="row"><span class="sm">Windows mic volume</span><input type="range" id="wv" min="0" max="100" style="flex:1" data-nav><span class="sm mut" id="wvv"></span></div></div>
+<div class="card col"><div class="h2">Profiles</div><div class="row"><select id="pf" data-nav style="flex:1"></select><button id="pa" data-nav>Load</button><button id="ps" data-nav>Save as…</button><button id="pd" class="d" data-nav>Delete</button></div></div>
+<div class="sm mut">SKMic does not change your voice. To make other apps hear the level you set here, pick a virtual cable under "Send to" (for example VB-Cable) and choose its output as the mic in Discord or your game. "Also mute the Windows microphone" works without a cable.</div>
+</div><div class="hints"><span>A select</span><span>D-pad move</span></div>
+<script src="nav.js"></script>
+<script>
+var $=function(i){return document.getElementById(i)},DEF={inId:'',outId:'',sendId:'',hear:false,gain:0,vol:80,gate:-80,lowcut:0,limit:true,winMute:false,corner:'tr',through:false,wvol:null,profiles:{}};
+var C=Object.assign({},DEF),E={on:false,muted:false,ctx:null};
+function toast(t){var e=document.createElement('div');e.className='toast';e.textContent=t;document.body.appendChild(e);setTimeout(function(){e.remove()},3000)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+var saveT=0;function save(){clearTimeout(saveT);saveT=setTimeout(function(){sk.call('appKV',{id:'mic',set:C})},300)}
+function ui(){$('gn').value=C.gain;$('gnv').textContent=(C.gain>0?'+':'')+C.gain+' dB';$('mv').value=C.vol;$('mvv').textContent=C.vol+'%';$('gt').value=C.gate;$('gtv').textContent=C.gate<=-80?'Off':C.gate+' dB';$('lc').value=C.lowcut;$('lcv').textContent=C.lowcut?C.lowcut+' Hz':'Off';$('hm').checked=!!C.hear;$('lm').checked=!!C.limit;$('wm').checked=!!C.winMute;$('oc').value=C.corner;$('ot').checked=!!C.through;
+ var pf=Object.keys(C.profiles||{});$('pf').innerHTML=pf.length?pf.map(function(n){return '<option>'+esc(n)+'</option>'}).join(''):'<option value="">No saved profiles</option>';
+ $('pw').textContent=E.on?'Turn microphone off':'Turn microphone on';$('pw').classList.toggle('on',!E.on);$('pl').textContent=!E.on?'Off':E.muted?'Muted':'Live';$('pl').className='pill '+(!E.on?'':E.muted?'bad':'ok');$('mu').textContent=E.muted?'Unmute':'Mute';$('mu').classList.toggle('m',E.muted)}
+/* ---------- devices ---------- */
+function devices(){return navigator.mediaDevices.enumerateDevices().then(function(l){var ins=l.filter(function(d){return d.kind==='audioinput'&&d.deviceId!=='communications'}),outs=l.filter(function(d){return d.kind==='audiooutput'&&d.deviceId!=='communications'});
+ var o=function(a,sel,none){return (none||'')+a.map(function(d,i){return '<option value="'+esc(d.deviceId)+'">'+esc(d.label||('Device '+(i+1)))+'</option>'}).join('')};
+ $('di').innerHTML=o(ins);$('do').innerHTML=o(outs);$('ds').innerHTML=o(outs,'<option value="">Nothing (only I hear it)</option>');
+ $('di').value=C.inId&&ins.some(function(d){return d.deviceId===C.inId})?C.inId:'default';$('do').value=C.outId&&outs.some(function(d){return d.deviceId===C.outId})?C.outId:'default';$('ds').value=C.sendId&&outs.some(function(d){return d.deviceId===C.sendId})?C.sendId:'';
+ var cable=outs.filter(function(d){return /cable input|virtual|voicemeeter|vb-audio/i.test(d.label)})[0];$('cableNote').textContent=cable?'Found "'+cable.label+'". Pick it under "Send to" so other apps can use it.':'No virtual cable found. Without one, SKMic only changes what you hear and the Windows mic mute.'})}
+/* ---------- engine ---------- */
+var A={};
+function build(){var ctx=new AudioContext({latencyHint:'interactive'});A.ctx=ctx;
+ return navigator.mediaDevices.getUserMedia({audio:{deviceId:C.inId&&C.inId!=='default'?{exact:C.inId}:undefined,echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}}).then(function(st){A.st=st;
+  A.src=ctx.createMediaStreamSource(st);A.hp=ctx.createBiquadFilter();A.hp.type='highpass';A.gate=ctx.createGain();A.gain=ctx.createGain();A.lim=ctx.createDynamicsCompressor();A.mute=ctx.createGain();A.mon=ctx.createGain();A.an=ctx.createAnalyser();A.an.fftSize=1024;A.pre=ctx.createAnalyser();A.pre.fftSize=1024;A.dest=ctx.createMediaStreamDestination();
+  A.src.connect(A.hp);A.hp.connect(A.pre);A.hp.connect(A.gate);A.gate.connect(A.gain);A.gain.connect(A.lim);A.lim.connect(A.an);A.lim.connect(A.mute);A.mute.connect(A.mon);A.mon.connect(ctx.destination);A.mute.connect(A.dest);
+  A.el=new Audio();A.el.srcObject=A.dest.stream;apply();
+  var p=[];if(ctx.setSinkId&&C.outId&&C.outId!=='default')p.push(ctx.setSinkId(C.outId).catch(function(){}));if(C.sendId&&A.el.setSinkId){p.push(A.el.setSinkId(C.sendId).then(function(){return A.el.play()}).catch(function(){toast('Could not send to that device.')}))}
+  return Promise.all(p)})}
+function apply(){if(!A.ctx)return;var t=A.ctx.currentTime;A.hp.frequency.value=Math.max(10,C.lowcut||10);if(!C.lowcut)A.hp.frequency.value=10;A.gain.gain.setTargetAtTime(Math.pow(10,C.gain/20),t,.02);
+ if(C.limit){A.lim.threshold.value=-6;A.lim.knee.value=0;A.lim.ratio.value=20;A.lim.attack.value=.002;A.lim.release.value=.1}else{A.lim.threshold.value=0;A.lim.ratio.value=1}
+ A.mute.gain.setTargetAtTime(E.muted?0:1,t,.01);A.mon.gain.setTargetAtTime(C.hear?C.vol/100:0,t,.02)}
+function stop(){try{A.st&&A.st.getTracks().forEach(function(t){t.stop()})}catch(e){}try{A.ctx&&A.ctx.close()}catch(e){}try{A.el&&(A.el.pause(),A.el.srcObject=null)}catch(e){}A={};E.on=false;clearInterval(E.iv);sk.call('micSet',{on:false});relay();ui();$('mi').style.width='0'}
+function startE(){return build().then(function(){E.on=true;sk.call('micSet',{on:true,muted:E.muted});E.iv=setInterval(tick,25);ui();devices();relay()}).catch(function(e){stop();toast(/denied|permission/i.test(e&&e.message)?'Windows blocked the microphone. Allow it in Settings > Privacy > Microphone.':'Could not open that microphone.')})}
+var buf=null,hold=0,peak=0,peakAt=0,lastR=0,gateOpen=true;
+function rms(an){if(!buf||buf.length!==an.fftSize)buf=new Float32Array(an.fftSize);an.getFloatTimeDomainData(buf);var s=0,m=0;for(var i=0;i<buf.length;i++){var v=buf[i];s+=v*v;if(Math.abs(v)>m)m=Math.abs(v)}return {r:Math.sqrt(s/buf.length),p:m}}
+function tick(){if(!A.an)return;var pre=rms(A.pre),db=20*Math.log10(pre.r+1e-9),now=performance.now();
+ if(C.gate>-80){if(db>C.gate){gateOpen=true;hold=now+220}else if(now>hold)gateOpen=false}else gateOpen=true;A.gate.gain.setTargetAtTime(gateOpen?1:0,A.ctx.currentTime,gateOpen?.005:.04);
+ var o=rms(A.an),lv=Math.min(1,Math.max(0,(20*Math.log10(o.r+1e-9)+60)/60)),pk=20*Math.log10(o.p+1e-9);if(o.p>peak||now-peakAt>1200){peak=o.p;peakAt=now}
+ if(!document.hidden){$('mi').style.width=(E.muted?0:lv*100)+'%';$('gu').style.left=(C.gate>-80?Math.max(0,Math.min(100,(C.gate+60)/60*100)):-5)+'%';$('pk').textContent=E.muted?'muted':pk>-90?pk.toFixed(0)+' dB peak':'–';$('mt').classList.toggle('cl',pk>-1);$('gs').textContent=C.gate>-80?(gateOpen?'Gate open':'Gate closed (quiet)'):''}
+ if(now-lastR>90){lastR=now;relay(lv)}}
+function relay(lv){sk.call('appRelay',{ch:'mic:level',data:{level:lv||0,muted:E.muted,off:!E.on}})}
+function setMute(m){E.muted=m!=null?m:!E.muted;apply();sk.call('micSet',{muted:E.muted});ui();relay();if(C.winMute)sk.call('micWin',{cmd:E.muted?'mute':'unmute'}).then(function(r){if(r&&r.ok===false)toast('Windows mic: '+r.error)})}
+/* ---------- wiring ---------- */
+$('pw').onclick=function(){E.on?stop():startE()};$('mu').onclick=function(){setMute()};
+['di','do','ds'].forEach(function(id){$(id).onchange=function(){C[{di:'inId',do:'outId',ds:'sendId'}[id]]=this.value==='default'&&id!=='ds'?'':this.value;save();if(E.on){stop();startE()}}});
+[['gn','gain'],['mv','vol'],['gt','gate'],['lc','lowcut']].forEach(function(p){$(p[0]).oninput=function(){C[p[1]]=+this.value;ui();apply();save()}});
+$('hm').onchange=function(){C.hear=this.checked;apply();save()};$('lm').onchange=function(){C.limit=this.checked;apply();save()};$('wm').onchange=function(){C.winMute=this.checked;save();if(!this.checked&&E.muted)sk.call('micWin',{cmd:'unmute'})};
+$('ov').onclick=function(){sk.call('appOverlay',{kind:'mic'}).then(function(r){$('ov').textContent=r.on?'Hide overlay':'Show overlay';if(r.on){sk.call('appOverlaySet',{kind:'mic',corner:C.corner,through:C.through});relay()}})};
+$('oc').onchange=function(){C.corner=this.value;save();sk.call('appOverlaySet',{kind:'mic',corner:C.corner})};$('ot').onchange=function(){C.through=this.checked;save();sk.call('appOverlaySet',{kind:'mic',through:C.through})};
+$('wv').oninput=function(){$('wvv').textContent=this.value+'%';C.wvol=+this.value;clearTimeout(E.wt);E.wt=setTimeout(function(){sk.call('micWin',{cmd:'vol '+$('wv').value})},120);save()};
+$('pa').onclick=function(){var p=C.profiles[$('pf').value];if(!p)return;['gain','vol','gate','lowcut','hear','limit'].forEach(function(k){if(p[k]!=null)C[k]=p[k]});ui();apply();save();toast('Loaded "'+$('pf').value+'"')};
+$('ps').onclick=function(){var o=document.createElement('div');o.className='ov';o.innerHTML='<div class="modal"><div class="h2">Name this profile</div><input id="pn" maxlength="30"><div class="row"><div class="sp"></div><button id="pc">Cancel</button><button class="p" id="po">Save</button></div></div>';document.body.appendChild(o);var i=o.querySelector('#pn');i.focus();var go=function(){var n=i.value.trim();if(!n)return;var p={};['gain','vol','gate','lowcut','hear','limit'].forEach(function(k){p[k]=C[k]});C.profiles[n]=p;save();ui();$('pf').value=n;o.remove();toast('Saved')};o.querySelector('#po').onclick=go;o.querySelector('#pc').onclick=function(){o.remove()};i.onkeydown=function(e){if(e.key==='Enter')go();if(e.key==='Escape')o.remove()}};
+$('pd').onclick=function(){var n=$('pf').value;if(n&&confirm('Delete "'+n+'"?')){delete C.profiles[n];save();ui()}};
+sk.on(function(ch,p){if(ch==='mic:toggle'){if(!E.on)startE().then(function(){});else setMute()}else if(ch==='overlay:state'&&p.kind==='mic')$('ov').textContent=p.on?'Hide overlay':'Show overlay'});
+window.addEventListener('beforeunload',function(){});
+sk.call('appKV',{id:'mic',def:null}).then(function(r){if(r.value)C=Object.assign({},DEF,r.value);ui();devices();
+ sk.call('micHotkeys').then(function(h){var k=h.hotkeys||{};$('hk').textContent=k.mic?'Mute hotkey: '+k.mic+' (works in games). Change it in SKExtras > Settings.':'No mute hotkey is set. Set one in SKExtras > Settings.'});
+ sk.call('micWin',{cmd:'get'}).then(function(r){if(r&&r.ok&&r.vol!=null){$('wv').value=r.vol;$('wvv').textContent=r.vol+'%'}else{$('wv').disabled=true;$('wvv').textContent='n/a'}});
+ sk.call('appOverlayInfo',{kind:'mic'}).then(function(r){$('ov').textContent=r.on?'Hide overlay':'Show overlay'})});
+navigator.mediaDevices.addEventListener&&navigator.mediaDevices.addEventListener('devicechange',devices);
+window.LITE_PAD={a:null,x:function(){setMute()},y:function(){E.on?stop():startE()}};
+</script></body></html>

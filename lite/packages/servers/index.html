@@ -1,0 +1,112 @@
+<!doctype html><html><head><meta charset="utf-8"><title>SKServers LITE</title><link rel="stylesheet" href="lite.css">
+<style>
+body{display:flex}
+#side{width:250px;background:var(--bg2);border-right:1px solid var(--line);display:flex;flex-direction:column;flex:none}
+#side .top{padding:14px;border-bottom:1px solid var(--line)}
+#list{flex:1;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
+.sv{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;background:transparent;text-align:left;width:100%}
+.sv.sel{background:var(--bg3)}.sv img{width:34px;height:34px;border-radius:7px;background:#232b35;flex:none;image-rendering:pixelated}
+.dot{width:9px;height:9px;border-radius:50%;background:#556070;flex:none}.dot.running{background:#22c55e}.dot.starting,.dot.stopping,.dot.installing{background:#f59e0b}.dot.crashed{background:#ef4444}.dot.external{background:#38bdf8}
+#main{flex:1;display:flex;flex-direction:column;min-width:0}
+#head{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#tabs{display:flex;gap:4px;padding:8px 14px 0;border-bottom:1px solid var(--line)}
+#tabs button{background:transparent;border-radius:8px 8px 0 0;color:var(--tx2)}#tabs button.on{background:var(--bg2);color:var(--tx);box-shadow:inset 0 -2px 0 var(--ac)}
+#body{flex:1;overflow:auto;padding:16px 18px}
+#con{background:#0a0d11;border:1px solid var(--line);border-radius:10px;height:calc(100vh - 370px);min-height:160px;overflow:auto;padding:10px;font:12px/1.5 Consolas,'Cascadia Mono',monospace;white-space:pre-wrap;user-select:text}
+#con .w{color:#fbbf24}#con .e{color:#f87171}#con .s{color:#7dd3fc}
+.stat{display:flex;gap:14px;flex-wrap:wrap}.stat div{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:8px 14px;min-width:92px}.stat b{display:block;font-size:18px}
+.g2{display:grid;grid-template-columns:150px 1fr;gap:10px;align-items:center}
+.li{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;background:var(--bg2);border:1px solid var(--line)}.li img{width:34px;height:34px;border-radius:7px}
+.prog{height:6px;background:var(--bg3);border-radius:4px;overflow:hidden}.prog i{display:block;height:100%;background:var(--ac);width:0}
+</style></head><body>
+<div id="side"><div class="top row"><div class="h2">Servers</div><div class="sp"></div><button class="p" id="new" data-nav>+ New</button></div><div id="list"></div>
+ <div class="top sm mut" id="where" style="border-top:1px solid var(--line);border-bottom:0"></div></div>
+<div id="main"><div id="head"></div><div id="tabs"></div><div id="body" class="scroll"></div></div>
+<div class="hints"><span>A select</span><span>B back</span><span>LB/RB tabs</span><span>X start/stop</span></div>
+<script src="nav.js"></script>
+<script>
+var $=function(i){return document.getElementById(i)},S={list:[],sel:'',tab:'console',logs:{},prog:{},ips:[],base:''};
+var TABS=[['console','Console'],['players','Players'],['plugins','Plugins'],['backups','Backups'],['settings','Settings']];
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function toast(t){var e=document.createElement('div');e.className='toast';e.textContent=t;document.body.appendChild(e);setTimeout(function(){e.remove()},3400)}
+function modal(html,wire){var o=document.createElement('div');o.className='ov';o.innerHTML='<div class="modal">'+html+'</div>';document.body.appendChild(o);var close=function(){o.remove()};o.addEventListener('mousedown',function(e){if(e.target===o)close()});wire(o,close);var f=o.querySelector('[data-nav-first]')||o.querySelector('input,button');if(f)f.focus();return close}
+function gb(b){return (b/1073741824).toFixed(1)+' GB'}
+function cur(){return S.list.filter(function(s){return s.id===S.sel})[0]}
+var STATE={stopped:'Stopped',starting:'Starting…',running:'Running',stopping:'Stopping…',crashed:'Crashed',installing:'Installing…',external:'Running elsewhere'};
+function refresh(keep){return sk.call('sksList').then(function(r){if(!r.ok)return;S.list=r.list;S.ips=r.ips||[];S.base=r.base;if(!cur())S.sel=(S.list[0]||{}).id||'';drawSide();if(!keep)drawMain();else drawHead();$('where').innerHTML='Stored in<br><span class="mut3" style="word-break:break-all">'+esc(r.root)+'</span>'})}
+function drawSide(){$('list').innerHTML=S.list.length?S.list.map(function(s){return '<button class="sv'+(s.id===S.sel?' sel':'')+'" data-nav data-id="'+s.id+'"><img src="'+(s.icon?'file:///'+s.icon.replace(/\\/g,'/'):'')+'" onerror="this.style.visibility=\'hidden\'"><div style="min-width:0;flex:1"><div class="b" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(s.name)+'</div><div class="sm mut">'+esc(s.typeName||'')+' '+esc(s.mc||'')+(s.state==='running'?' · '+s.players.length+'/'+(s.maxPlayers||'?'):'')+'</div></div><span class="dot '+s.state+'"></span></button>'}).join(''):'<div class="empty">No servers yet.<br>Press + New.</div>'}
+$('list').addEventListener('click',function(e){var b=e.target.closest('[data-id]');if(b){S.sel=b.dataset.id;drawSide();drawMain()}});
+function drawHead(){var s=cur();if(!s){$('head').innerHTML='<div class="h1">SKServers LITE</div>';return}
+ var ext=s.state==='external',run=['running','starting'].indexOf(s.state)>=0,busy=['starting','stopping','installing'].indexOf(s.state)>=0,pr=S.prog[s.id];
+ $('head').innerHTML='<div><div class="h1">'+esc(s.name)+'</div><div class="sm mut">'+esc(s.typeName)+' '+esc(s.mc)+' · port '+s.port+' · '+esc(s.drive||'')+'</div></div><span class="pill '+(s.state==='running'?'ok':s.state==='crashed'?'bad':s.state==='external'?'info':s.state==='stopped'?'':'warn')+'">'+(ext?'Running in '+esc(s.external):STATE[s.state]||s.state)+'</span><div class="sp"></div>'+
+ (pr&&pr.pct<100?'<div style="width:160px"><div class="sm mut">'+esc(pr.text||'Working…')+'</div><div class="prog"><i style="width:'+pr.pct+'%"></i></div></div>':'')+
+ (ext?'':(run?'<button class="d" data-nav id="bStop">Stop</button><button data-nav id="bRe">Restart</button>':'<button class="p" data-nav id="bStart"'+(busy?' disabled':'')+'>Start</button>'));
+ var a=$('bStart');if(a)a.onclick=function(){act('sksStart')};a=$('bStop');if(a)a.onclick=function(){if(s.players.length&&!confirm(s.players.length+' player(s) are online. Stop anyway?'))return;act('sksStop')};a=$('bRe');if(a)a.onclick=function(){act('sksRestart')};
+ $('tabs').innerHTML=TABS.map(function(t){return '<button data-nav data-t="'+t[0]+'" class="'+(S.tab===t[0]?'on':'')+'">'+t[1]+'</button>'}).join('')}
+function act(n){var s=cur();sk.call(n,{id:s.id}).then(function(r){if(r&&r.ok===false)toast(r.error||'Did not work.');refresh(true)})}
+$('tabs').addEventListener('click',function(e){var b=e.target.closest('[data-t]');if(b){S.tab=b.dataset.t;drawHead();drawBody()}});
+function drawMain(){drawHead();drawBody()}
+function drawBody(){var s=cur(),b=$('body');if(!s){b.innerHTML='<div class="empty">Make your first server with <b>+ New</b>.<br>It uses the same servers as SKBox.</div>';return}
+ if(S.tab==='console')tConsole(s,b);else if(S.tab==='players')tPlayers(s,b);else if(S.tab==='plugins')tPlugins(s,b);else if(S.tab==='backups')tBackups(s,b);else tSettings(s,b)}
+/* ---- console ---- */
+function cls(l){return /ERROR|Exception|FATAL/.test(l)?'e':/WARN/.test(l)?'w':/\[SKServers\]/.test(l)?'s':''}
+function lineHTML(l){return '<div class="'+cls(l)+'">'+esc(l)+'</div>'}
+function tConsole(s,b){
+ b.innerHTML='<div class="col"><div class="stat" id="st"></div><div id="con"></div><div class="row"><input id="cmd" style="flex:1" placeholder="Type a command (no slash needed)" spellcheck="false" data-nav><button class="p" id="send" data-nav>Send</button></div><div class="row wrap" id="quick"></div><div class="sm mut" id="join"></div></div>';
+ var con=$('con');sk.call('sksLog',{id:s.id}).then(function(r){S.logs[s.id]=(r.lines||[]).slice(-500);con.innerHTML=S.logs[s.id].map(lineHTML).join('');con.scrollTop=con.scrollHeight});
+ function go(){var v=$('cmd').value.trim();if(!v)return;sk.call('sksCmd',{id:s.id,text:v}).then(function(r){if(r&&r.ok===false)toast(r.error)});$('cmd').value=''}
+ $('send').onclick=go;$('cmd').onkeydown=function(e){if(e.key==='Enter')go()};
+ $('quick').innerHTML=['save-all','list','whitelist on','time set day','weather clear'].map(function(c){return '<button class="sm" data-c="'+c+'" data-nav>'+c+'</button>'}).join('');$('quick').onclick=function(e){var c=e.target.dataset.c;if(c)sk.call('sksCmd',{id:s.id,text:c})};
+ $('join').innerHTML='Join at <b>'+esc((S.ips[0]||'your-pc-ip')+(s.port===25565?'':':'+s.port))+'</b> on your Wi-Fi. For friends away from home, forward port '+s.port+' on your router.';
+ stats(s)}
+function stats(s){var e=$('st');if(!e)return;var st=s.stats||{};e.innerHTML='<div><span class="sm mut">Players</span><b>'+s.players.length+'/'+(s.maxPlayers||'?')+'</b></div><div><span class="sm mut">CPU</span><b>'+(st.cpu!=null?Math.round(st.cpu)+'%':'–')+'</b></div><div><span class="sm mut">Memory</span><b>'+(st.mem!=null?Math.round(st.mem)+' MB':'–')+'</b></div><div><span class="sm mut">TPS</span><b>'+(s.tps!=null?s.tps:'–')+'</b></div><div><span class="sm mut">Up for</span><b>'+(s.startedAt?Math.max(1,Math.round((Date.now()-s.startedAt)/60000))+' min':'–')+'</b></div>'}
+/* ---- players ---- */
+function tPlayers(s,b){b.innerHTML='<div class="empty">Loading…</div>';sk.call('sksPlayers',{id:s.id}).then(function(r){if(!r.ok){b.innerHTML='<div class="empty">'+esc(r.error)+'</div>';return}
+ var sec=function(t,a,fn){return '<div class="h2" style="margin:12px 0 6px">'+t+' ('+a.length+')</div>'+(a.length?a.map(fn).join(''):'<div class="mut sm">None.</div>')};
+ var run=s.state==='running';
+ b.innerHTML=sec('Online now',r.online,function(n){return '<div class="li"><b style="flex:1">'+esc(n)+'</b>'+(run?'<button class="sm" data-op="op '+esc(n)+'" data-nav>Op</button><button class="sm" data-op="kick '+esc(n)+'" data-nav>Kick</button><button class="sm d" data-op="ban '+esc(n)+'" data-nav>Ban</button>':'')+'</div>'})+sec('Operators',r.ops,function(o){return '<div class="li"><b style="flex:1">'+esc(o.name)+'</b><span class="pill">level '+o.level+'</span></div>'})+sec('Whitelist',r.whitelist,function(o){return '<div class="li"><b>'+esc(o.name)+'</b></div>'})+sec('Banned',r.banned,function(o){return '<div class="li"><b style="flex:1">'+esc(o.name)+'</b>'+(run?'<button class="sm" data-op="pardon '+esc(o.name)+'" data-nav>Pardon</button>':'')+'</div>'});
+ b.onclick=function(e){var o=e.target.dataset&&e.target.dataset.op;if(o)sk.call('sksCmd',{id:s.id,text:o}).then(function(){setTimeout(function(){tPlayers(s,b)},900)})}})}
+/* ---- plugins ---- */
+function tPlugins(s,b){if(!s.canPlugins){b.innerHTML='<div class="empty">'+esc(s.typeName)+' servers do not use plugins.</div>';return}
+ b.innerHTML='<div class="col"><div class="row"><input id="pq" style="flex:1" placeholder="Search plugins and mods (Modrinth)" data-nav><select id="psrc" data-nav><option value="modrinth">Modrinth</option>'+(/paper|purpur/i.test(s.type)?'<option value="spigot">SpigotMC</option>':'')+'</select><button class="p" id="pgo" data-nav>Search</button></div><div class="h2">Installed</div><div id="pin" class="col"></div><div class="h2" id="phd">Popular</div><div id="pres" class="col"></div></div>';
+ function inst(){sk.call('sksPlugins',{id:s.id}).then(function(r){$('pin').innerHTML=r.ok&&r.list.length?r.list.map(function(p){return '<div class="li"><div style="flex:1;min-width:0"><div class="b">'+esc(p.title)+'</div><div class="sm mut">'+esc(p.version||p.file)+'</div></div><button class="sm" data-tg="'+esc(p.file)+'" data-nav>'+(p.enabled?'Turn off':'Turn on')+'</button><button class="sm d" data-rm="'+esc(p.file)+'" data-nav>Remove</button></div>'}).join(''):'<div class="mut sm">Nothing installed.</div>'})}
+ function show(r){$('pres').innerHTML=r.ok&&(r.hits||[]).length?r.hits.map(function(h,i){return '<div class="li">'+(h.icon?'<img src="'+esc(h.icon)+'">':'')+'<div style="flex:1;min-width:0"><div class="b">'+esc(h.title)+'</div><div class="sm mut" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(h.desc||'')+'</div></div><button class="sm p" data-i="'+i+'" data-nav>'+(h.manual?'Open page':'Install')+'</button></div>'}).join(''):'<div class="mut sm">'+esc((r&&r.error)||'No results.')+'</div>';$('pres').hits=r.hits||[]}
+ function search(){var q=$('pq').value.trim();$('phd').textContent=q?'Results':'Popular';sk.call(q?'sksPluginSearch':'sksPluginSearch',{id:s.id,q:q,source:$('psrc').value}).then(show)}
+ $('pgo').onclick=search;$('pq').onkeydown=function(e){if(e.key==='Enter')search()};
+ b.onclick=function(e){var t=e.target;if(t.dataset.i!=null){var h=$('pres').hits[+t.dataset.i];if(h.manual){sk.call('appOpenUrl',{url:h.url});return}t.disabled=true;t.textContent='Installing…';sk.call('sksPluginInstall',{id:s.id,pid:h.pid,source:h.src||$('psrc').value}).then(function(r){toast(r.ok?(h.title+' installed'+(r.restart?'. Restart the server to use it.':'.')):(r.error||'Failed'));t.disabled=false;t.textContent='Install';inst()})}
+  else if(t.dataset.tg)sk.call('sksPluginToggle',{id:s.id,file:t.dataset.tg}).then(inst);else if(t.dataset.rm&&confirm('Remove this plugin?'))sk.call('sksPluginRemove',{id:s.id,file:t.dataset.rm}).then(inst)};
+ inst();search()}
+/* ---- backups ---- */
+function tBackups(s,b){b.innerHTML='<div class="col"><div class="row"><button class="p" id="bk" data-nav>Back up now</button><span class="mut sm">'+(s.state==='stopped'?'':'Stop the server first so the world is saved cleanly.')+'</span></div><div id="bl" class="col"></div></div>';
+ function ld(){sk.call('sksBackups',{id:s.id}).then(function(r){$('bl').innerHTML=r.ok&&r.list.length?r.list.map(function(f){return '<div class="li"><div style="flex:1"><div class="b">'+esc(f.file)+'</div><div class="sm mut">'+new Date(f.t).toLocaleString()+' · '+(f.size/1048576).toFixed(1)+' MB</div></div><button class="sm" data-r="'+esc(f.file)+'" data-nav>Restore</button><button class="sm d" data-d="'+esc(f.file)+'" data-nav>Delete</button></div>'}).join(''):'<div class="empty">No backups yet.</div>'})}
+ $('bk').onclick=function(){$('bk').disabled=true;sk.call('sksBackup',{id:s.id}).then(function(r){toast(r.ok?'Backup saved.':r.error);$('bk').disabled=false;ld()})};
+ $('bl').onclick=function(e){var t=e.target;if(t.dataset.r&&confirm('Restore this backup? Your current world is saved as a safety copy first.'))sk.call('sksRestore',{id:s.id,file:t.dataset.r}).then(function(r){toast(r.ok?'Restored.':r.error)});else if(t.dataset.d&&confirm('Delete this backup?'))sk.call('sksBackupDelete',{id:s.id,file:t.dataset.d}).then(ld)};ld()}
+/* ---- settings ---- */
+function tSettings(s,b){b.innerHTML='<div class="col" style="max-width:560px"><div class="g2"><span>Name</span><input id="sn" value="'+esc(s.name)+'" data-nav><span>Memory (MB)</span><input id="sr" type="number" step="512" min="512" value="'+s.ram+'" data-nav></div>'+
+ '<label class="row"><input type="checkbox" id="sa" '+(s.autoStart?'checked':'')+'> Start with SKBox</label><label class="row"><input type="checkbox" id="sc" '+(s.autoRestart?'checked':'')+'> Restart after a crash</label><label class="row"><input type="checkbox" id="sb" '+(s.backupOnStop?'checked':'')+'> Back up when it stops</label>'+
+ '<div class="row wrap"><button class="p" id="ss" data-nav>Save</button><button id="so" data-nav>Open folder</button><button id="sp" data-nav>Edit server.properties</button><button class="d" id="sd" data-nav>Delete server</button></div><div id="pp"></div></div>';
+ $('ss').onclick=function(){sk.call('sksSet',{id:s.id,name:$('sn').value,ram:+$('sr').value,autoStart:$('sa').checked,autoRestart:$('sc').checked,backupOnStop:$('sb').checked}).then(function(r){toast(r.ok?'Saved.':r.error);refresh(true)})};
+ $('so').onclick=function(){sk.call('sksOpen',{id:s.id,what:'folder'})};
+ $('sd').onclick=function(){if(confirm('Delete "'+s.name+'" and its files? Servers you imported in place are only removed from the list.'))sk.call('sksDelete',{id:s.id}).then(function(r){toast(r.ok?'Deleted.':r.error);S.sel='';refresh()})};
+ $('sp').onclick=function(){sk.call('sksProps',{id:s.id}).then(function(r){if(!r.ok){toast(r.error);return}var P=r.props||{},keys=Object.keys(P).sort();
+  $('pp').innerHTML='<div class="g2" style="margin-top:10px">'+keys.map(function(k){return '<span class="sm">'+esc(k)+'</span><input data-k="'+esc(k)+'" data-o="'+esc(P[k])+'" value="'+esc(P[k])+'">'}).join('')+'</div><button class="p" id="pps" style="margin-top:10px" data-nav>Save properties</button>';
+  $('pps').onclick=function(){var o={};[].forEach.call($('pp').querySelectorAll('[data-k]'),function(i){if(i.value!==i.dataset.o)o[i.dataset.k]=i.value});if(!Object.keys(o).length){toast('Nothing changed.');return}sk.call('sksPropsSet',{id:s.id,props:o}).then(function(r){toast(r.ok?(s.state==='running'?'Saved. Applies when you restart.':'Saved.'):r.error)})}})}}
+/* ---- new server ---- */
+$('new').onclick=function(){Promise.all([sk.call('sksTypes'),sk.call('sksDrives')]).then(function(a){var ty=a[0].types||[],dr=a[1].drives||[];
+ modal('<div class="h2">New server</div><div class="g2"><span>Name</span><input id="nn" value="My server" data-nav-first><span>Software</span><select id="nt">'+ty.map(function(t){return '<option value="'+t.id+'">'+esc(t.name)+'</option>'}).join('')+'</select><span>Version</span><select id="nv"><option>Loading…</option></select><span>Memory</span><select id="nr"><option value="2048">2 GB</option><option value="4096" selected>4 GB</option><option value="6144">6 GB</option><option value="8192">8 GB</option></select><span>Port</span><input id="np" type="number" value="25565"><span>Keep it on</span><select id="nd"><option value="">Default ('+esc(S.base||'')+')</option>'+dr.map(function(d){return '<option value="'+esc(d.path)+'">'+esc(d.label)+' ('+gb(d.freeBytes)+' free)</option>'}).join('')+'</select></div><label class="row"><input type="checkbox" id="ne"> I accept the <a href="#" id="eu" style="color:var(--ac)">Minecraft EULA</a></label><div class="row"><div class="sp"></div><button id="nx" data-nav>Cancel</button><button id="ny" class="p" data-nav>Create</button></div>',function(o,close){
+  function vers(){sk.call('sksVersions',{type:o.querySelector('#nt').value}).then(function(r){var v=(r.versions||[]).slice();if(v.length>1&&v[0]<v[v.length-1]&&/^\d/.test(v[0])&&parseFloat(v[0].slice(2))<parseFloat(v[v.length-1].slice(2)))v.reverse();o.querySelector('#nv').innerHTML=v.slice(0,60).map(function(x){return '<option>'+esc(x)+'</option>'}).join('')||'<option value="">Could not load</option>'})}
+  o.querySelector('#nt').onchange=vers;vers();o.querySelector('#nx').onclick=close;o.querySelector('#eu').onclick=function(e){e.preventDefault();sk.call('appOpenUrl',{url:'https://aka.ms/MinecraftEULA'})};
+  o.querySelector('#ny').onclick=function(){var q=function(i){return o.querySelector(i).value};this.disabled=true;sk.call('sksCreate',{name:q('#nn'),type:q('#nt'),version:q('#nv'),ram:+q('#nr'),port:+q('#np'),drive:q('#nd')||undefined,eula:o.querySelector('#ne').checked}).then(function(r){if(!r.ok){toast(r.error);o.querySelector('#ny').disabled=false;return}close();S.sel=(r.server||r).id||S.sel;toast('Creating the server…');refresh()})}})})};
+/* ---- live events ---- */
+var rt=0;
+sk.on(function(ch,p){
+ if(ch==='sks:state'){var i=S.list.findIndex(function(s){return s.id===p.id});if(i>=0)S.list[i]=p;else S.list.push(p);drawSide();if(p.id===S.sel){drawHead();var s=cur();if(S.tab==='console')stats(s)}}
+ else if(ch==='sks:log'){var L=S.logs[p.id]=(S.logs[p.id]||[]).concat(p.lines).slice(-500);if(p.id===S.sel&&S.tab==='console'){var c=$('con');if(c){var at=c.scrollTop+c.clientHeight>=c.scrollHeight-30;p.lines.forEach(function(l){c.insertAdjacentHTML('beforeend',lineHTML(l))});while(c.childNodes.length>500)c.removeChild(c.firstChild);if(at)c.scrollTop=c.scrollHeight}}}
+ else if(ch==='sks:progress'){S.prog[p.id]=p;if(p.id===S.sel)drawHead()}
+ else if(ch==='sks:stats'){var s=S.list.filter(function(x){return x.id===p.id})[0];if(s){s.stats={cpu:p.cpu,mem:p.mem};if(p.id===S.sel&&S.tab==='console')stats(s)}}
+ else if(ch==='sks:tick'){clearTimeout(rt);rt=setTimeout(function(){refresh(true)},200)}
+});
+window.LITE_PAD={lb:function(){var i=TABS.findIndex(function(t){return t[0]===S.tab});S.tab=TABS[(i+TABS.length-1)%TABS.length][0];drawHead();drawBody()},rb:function(){var i=TABS.findIndex(function(t){return t[0]===S.tab});S.tab=TABS[(i+1)%TABS.length][0];drawHead();drawBody()},
+ x:function(){var s=cur();if(!s||s.state==='external')return;act(['running','starting'].indexOf(s.state)>=0?'sksStop':'sksStart')},back:function(){var o=document.querySelector('.ov');if(o)o.remove()}};
+refresh();
+</script></body></html>

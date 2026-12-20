@@ -1,0 +1,153 @@
+<!doctype html><html><head><meta charset="utf-8"><title>SKMusic LITE</title><link rel="stylesheet" href="lite.css">
+<style>
+:root{--ac:#ec4899;--ac2:#db2777;--acT:#2a0714}
+body{display:flex;flex-direction:column}
+#app{flex:1;display:flex;min-height:0}
+#side{width:210px;background:var(--bg2);border-right:1px solid var(--line);padding:12px 8px;display:flex;flex-direction:column;gap:4px;flex:none}
+#side .logo{display:flex;align-items:center;gap:8px;padding:6px 10px 14px}#side .logo i{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,#ec4899,#8b5cf6)}
+.nv{display:block;width:100%;text-align:left;background:transparent;padding:9px 12px;color:var(--tx2)}.nv.on{background:var(--bg3);color:var(--tx)}
+#view{flex:1;overflow:auto;padding:18px 22px}
+#bar{height:84px;background:var(--bg2);border-top:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:0 16px;flex:none}
+#bar img{width:56px;height:56px;border-radius:8px;background:#232b35;object-fit:cover}
+#bt{width:240px;min-width:0}#bt b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cc{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
+.ct{display:flex;align-items:center;gap:6px}.ct button{background:transparent;width:36px;height:36px;padding:0;border-radius:50%;font-size:16px}.ct button:hover{background:var(--bg3)}.ct #pp{background:var(--ac);color:#fff;width:42px;height:42px}
+.sk{display:flex;align-items:center;gap:8px;width:100%;max-width:560px}.sk input{flex:1}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.tile{display:block;text-align:left;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:10px;width:100%}.tile:hover{background:var(--bg3)}
+.tile .art{aspect-ratio:1;border-radius:8px;background:#232b35;overflow:hidden;margin-bottom:8px;display:grid;grid-template-columns:1fr 1fr;position:relative}
+.tile .art img{width:100%;height:100%;object-fit:cover}.tile .art.one{display:block}
+.tile .art .fi{grid-column:1/-1;grid-row:1/-1;display:flex;align-items:center;justify-content:center;font-size:42px;color:var(--tx3)}
+.tile b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.folder{background:#1a1f27;border-color:#303a47}
+.tr{display:flex;align-items:center;gap:12px;padding:6px 10px;border-radius:9px;width:100%;text-align:left;background:transparent}.tr:hover,.tr.cur{background:var(--bg2)}.tr.cur b{color:var(--ac)}
+.tr img{width:42px;height:42px;border-radius:6px;background:#232b35;object-fit:cover;flex:none}.tr .m{flex:1;min-width:0}.tr .m b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr .a{display:flex;gap:2px}.tr .a span{width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:50%;color:var(--tx2)}.tr .a span:hover{background:var(--bg3);color:var(--tx)}.tr .a .on{color:var(--ac)}
+.crumb{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chips button{border-radius:99px}
+.lr{padding:6px 0;color:var(--tx3);font-size:18px}.lr.on{color:var(--tx);font-weight:700}
+#login{margin:auto;width:340px;display:flex;flex-direction:column;gap:10px}
+</style></head><body>
+<div id="app">
+ <div id="side"><div class="logo"><i></i><div><div class="b">SKMusic</div><div class="sm mut">LITE</div></div></div>
+  <button class="nv on" data-v="home" data-nav>Home</button><button class="nv" data-v="search" data-nav>Search</button><button class="nv" data-v="library" data-nav>Library</button><button class="nv" data-v="liked" data-nav>Liked songs</button><button class="nv" data-v="queue" data-nav>Queue</button><button class="nv" data-v="lyrics" data-nav>Lyrics</button>
+  <div class="sp"></div><div class="sm mut" id="who" style="padding:6px 10px"></div><button class="g sm" id="out" data-nav>Sign out</button></div>
+ <div id="view" class="scroll"></div>
+</div>
+<div id="bar"><img id="cv" alt=""><div id="bt"><b id="tt">Nothing playing</b><span class="sm mut" id="ta"></span></div>
+ <div id="cc"><div class="ct"><button id="sh" title="Shuffle" data-nav>🔀</button><button id="pv" data-nav>⏮</button><button id="pp" data-nav>▶</button><button id="nx" data-nav>⏭</button><button id="lp" title="Repeat" data-nav>🔁</button></div>
+  <div class="sk"><span class="sm mut" id="t0">0:00</span><input type="range" id="sb" min="0" max="1000" value="0" data-nav><span class="sm mut" id="t1">0:00</span></div></div>
+ <div class="row" style="width:300px;justify-content:flex-end"><button id="hv" class="g" data-nav title="Like">♡</button><button id="ov" data-nav title="Mini overlay on top of your game or desktop">Overlay</button><span>🔈</span><input type="range" id="vl" min="0" max="100" style="width:90px" data-nav></div></div>
+<div class="hints"><span>A select</span><span>B back</span><span>X play/pause</span><span>Y search</span><span>LB/RB sections</span><span>Start overlay</span></div>
+<script src="nav.js"></script>
+<script>
+var $=function(i){return document.getElementById(i)},S={view:'home',lib:null,st:{},folder:'',cat:{q:'',items:null},plId:'',q:{list:[],idx:-1},lyr:null,lyrFor:'',seeking:false};
+var VIEWS=['home','search','library','liked','queue','lyrics'];
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function toast(t){var e=document.createElement('div');e.className='toast';e.textContent=t;document.body.appendChild(e);setTimeout(function(){e.remove()},3000)}
+function fmt(s){s=Math.max(0,Math.round(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+function modal(html,wire){var o=document.createElement('div');o.className='ov';o.innerHTML='<div class="modal">'+html+'</div>';document.body.appendChild(o);var close=function(){o.remove()};o.addEventListener('mousedown',function(e){if(e.target===o)close()});wire(o,close);var f=o.querySelector('[data-nav-first]')||o.querySelector('input,button');if(f)f.focus();return close}
+function ask(title,ph,ok,cb){modal('<div class="h2">'+esc(title)+'</div><input id="v" placeholder="'+esc(ph)+'" data-nav-first><div class="row"><div class="sp"></div><button id="n" data-nav>Cancel</button><button id="y" class="p" data-nav>'+esc(ok)+'</button></div>',function(o,c){var f=function(){var v=o.querySelector('#v').value.trim();if(v){c();cb(v)}};o.querySelector('#n').onclick=c;o.querySelector('#y').onclick=f;o.querySelector('#v').onkeydown=function(e){if(e.key==='Enter')f()}})}
+function art(u){return u?'<img loading="lazy" decoding="async" src="'+esc(u)+'" alt="" onerror="this.style.visibility=\'hidden\'">':''}
+/* ---------- sign in ---------- */
+function showLogin(msg){$('app').style.display='none';$('bar').style.display='none';var l=document.createElement('div');l.id='loginW';l.style.cssText='flex:1;display:flex';l.innerHTML='<div id="login"><div class="h1">SKMusic LITE</div><div class="mut sm">Use your SKchat / SKMusic account. Your playlists and folders come along.</div><input id="lu" placeholder="Username" data-nav-first autocomplete="username"><input id="lp2" type="password" placeholder="Password" data-nav autocomplete="current-password"><label class="row sm mut"><input type="checkbox" id="lr" checked> Keep me signed in on this PC</label><button class="p" id="lg" data-nav>Sign in</button><div class="sm" id="le" style="color:var(--bad)">'+esc(msg||'')+'</div></div>';document.body.insertBefore(l,$('app'));
+ var go=function(){$('lg').disabled=true;$('le').textContent='';sk.call('musLogin',{user:$('lu').value.trim(),pass:$('lp2').value,remember:$('lr').checked}).then(function(r){if(r.ok){l.remove();start()}else{$('lg').disabled=false;$('le').textContent=r.error||'Could not sign in.'}})};$('lg').onclick=go;$('lp2').onkeydown=function(e){if(e.key==='Enter')go()};$('lu').focus()}
+function start(){$('app').style.display='';$('bar').style.display='';sk.call('musLib',{force:true}).then(function(r){if(!r.ok){toast(r.error);return}S.lib=r.lib;$('who').textContent=r.user;go('home')});sk.call('musState').then(function(s){S.st=s;drawBar();if(s.volume!=null)$('vl').value=s.vol});sk.call('appOverlayInfo',{kind:'music'}).then(function(r){$('ov').classList.toggle('p',!!r.on)})}
+$('out').onclick=function(){sk.call('musLogout').then(function(){location.reload()})};
+/* ---------- navigation ---------- */
+function go(v,keep){S.view=v;if(!keep){S.folder='';S.plId=''}[].forEach.call(document.querySelectorAll('.nv'),function(b){b.classList.toggle('on',b.dataset.v===v)});draw()}
+document.getElementById('side').addEventListener('click',function(e){var b=e.target.closest('.nv');if(b)go(b.dataset.v)});
+function draw(){var v=$('view');v.scrollTop=0;({home:vHome,search:vSearch,library:vLibrary,liked:vLiked,queue:vQueue,lyrics:vLyrics})[S.view]();}
+function curId(){return S.st.track&&S.st.track.id}
+/* ---------- track rows ---------- */
+function rows(list,src){return list.map(function(t,i){var c=t.id===curId()?' cur':'';return '<button class="tr'+c+'" data-nav data-i="'+i+'">'+art(t.thumb)+'<div class="m"><b>'+esc(t.title)+'</b><span class="sm mut">'+esc(t.artist)+(t.album?' · '+esc(t.album):'')+'</span></div><span class="sm mut">'+(t.dur?fmt(t.dur):'')+'</span><span class="a"><span data-act="love" class="'+(isLoved(t)?'on':'')+'" title="Like">'+(isLoved(t)?'♥':'♡')+'</span><span data-act="add" title="Add to playlist">＋</span><span data-act="next" title="Play next">⏭</span></span></button>'}).join('')}
+function isLoved(t){return (S.lib&&S.lib.loved||[]).some(function(x){return x.id===t.id})}
+function wireRows(root,list,src){root.addEventListener('click',function(e){var r=e.target.closest('.tr');if(!r)return;var i=+r.dataset.i,t=list[i],a=e.target.closest('[data-act]');if(a){e.stopPropagation();if(a.dataset.act==='love')love(t,a);else if(a.dataset.act==='add')pickPL(t);else sk.call('musPlayNext',{track:t}).then(function(x){toast(x.ok?'Playing next':x.error)});return}playList(list,i,src)})}
+function playList(list,i,src){toast(list[i]&&/^ct:/.test(list[i].id)?'Finding the best version…':'Playing');sk.call('musPlay',{queue:list.slice(0,200),start:Math.min(i,199),src:src||''}).then(function(r){if(r&&r.ok===false)toast(r.error||'Could not play that.')})}
+function love(t,el){sk.call('musLove',{track:t}).then(function(r){if(r.ok===false){toast(r.error);return}reloadLib().then(function(){if(el){el.textContent=isLoved(t)?'♥':'♡';el.classList.toggle('on',isLoved(t))}})})}
+function reloadLib(){return sk.call('musLib',{force:true}).then(function(r){if(r.ok)S.lib=r.lib})}
+/* ---------- home ---------- */
+function vHome(){var l=S.lib,v=$('view'),rec=(l.recent||[]).slice(0,10);
+ v.innerHTML='<div class="h1" style="margin-bottom:14px">Good to see you, '+esc($('who').textContent)+'</div><div class="row wrap" style="margin-bottom:18px"><button class="p" id="dm" data-nav>▶ Daily mix</button><button id="shf" data-nav>🔀 Shuffle my liked songs</button></div><div class="h2" style="margin-bottom:8px">Start a radio</div><div class="chips" id="gen"></div>'+(rec.length?'<div class="h2" style="margin:20px 0 6px">Recently played</div><div id="rc"></div>':'')+'<div class="h2" style="margin:20px 0 8px">Your playlists</div><div class="grid" id="pls"></div>';
+ $('dm').onclick=function(){toast('Building your mix…');sk.call('musDaily').then(function(r){if(r.ok===false)toast(r.error)})};
+ $('shf').onclick=function(){if(!l.loved.length){toast('Like some songs first.');return}sk.call('musPlay',{queue:l.loved.slice(0,200),start:Math.floor(Math.random()*Math.min(200,l.loved.length)),shuffle:true,src:'Liked songs'})};
+ sk.call('musGenres').then(function(r){$('gen').innerHTML=(r.genres||[]).map(function(g){return '<button data-g="'+esc(g)+'" data-nav>'+esc(g)+'</button>'}).join('');$('gen').onclick=function(e){var g=e.target.dataset.g;if(g){toast('Starting '+g+' radio');sk.call('musRadio',{name:g})}}});
+ if(rec.length){$('rc').innerHTML=rows(rec);wireRows($('rc'),rec,'Recent')}
+ $('pls').innerHTML=l.playlists.slice(0,12).map(plTile).join('');wireTiles($('pls'))}
+/* ---------- library with real folders ---------- */
+function plTile(p){return '<button class="tile" data-nav data-pl="'+esc(p.id)+'"><div class="art one">'+(p.cover?art(p.cover):'<div class="fi">♪</div>')+'</div><b>'+esc(p.name)+'</b><span class="sm mut">Playlist · '+p.count+'</span></button>'}
+function fTile(f,n,covers){var im=covers.slice(0,4).map(art).join('');return '<button class="tile folder" data-nav data-fo="'+esc(f.id)+'"><div class="art">'+(im||'<div class="fi">📁</div>')+'</div><b>'+esc(f.name)+'</b><span class="sm mut">Folder · '+n+' playlist'+(n===1?'':'s')+'</span></button>'}
+function wireTiles(root){root.onclick=function(e){var t=e.target.closest('[data-pl],[data-fo]');if(!t)return;if(t.dataset.fo){S.folder=t.dataset.fo;draw()}else openPL(t.dataset.pl)};
+ root.oncontextmenu=function(e){var t=e.target.closest('[data-pl],[data-fo]');if(t){e.preventDefault();menuFor(t)}}}
+function vLibrary(){var l=S.lib,v=$('view'),F=l.folders||[],inF=S.folder?F.filter(function(f){return f.id===S.folder})[0]:null;if(S.folder&&!inF)S.folder='';
+ if(S.plId){return vPlaylist()}
+ var head=inF?'<div class="crumb"><button id="bk" data-nav>← Library</button><span class="mut">/</span><span class="h1">'+esc(inF.name)+'</span><div class="sp"></div><button id="fr" data-nav>Rename</button><button id="fd" class="d" data-nav>Delete folder</button></div>':'<div class="row" style="margin-bottom:14px"><div class="h1">Your library</div><div class="sp"></div><button id="nf" data-nav>＋ Folder</button><button class="p" id="np" data-nav>＋ Playlist</button></div>';
+ var html=head+'<div class="grid" id="lg">';
+ if(inF){var inside=l.playlists.filter(function(p){return p.folder===inF.id});html+=inside.map(plTile).join('');if(!inside.length)html=head+'<div class="empty">This folder is empty.<br>Right-click a playlist (or open it and press ⋯) and choose Move to folder.</div><div id="lg">'}
+ else{html+='<button class="tile" data-nav data-lk="1"><div class="art one"><div class="fi">♥</div></div><b>Liked songs</b><span class="sm mut">'+l.loved.length+' songs</span></button>';
+  F.forEach(function(f){var ps=l.playlists.filter(function(p){return p.folder===f.id});html+=fTile(f,ps.length,ps.map(function(p){return p.cover}).filter(Boolean))});
+  html+=l.playlists.filter(function(p){return !p.folder}).map(plTile).join('')}
+ v.innerHTML=html+'</div>';
+ var g=$('lg');if(g){wireTiles(g);var lk=g.querySelector('[data-lk]');if(lk)lk.onclick=function(){go('liked')}}
+ if($('bk'))$('bk').onclick=function(){S.folder='';draw()};
+ if($('nf'))$('nf').onclick=function(){ask('New folder','Folder name','Create',function(n){sk.call('musNewFolder',{name:n}).then(function(r){toast(r.ok===false?r.error:'Folder created');reloadLib().then(draw)})})};
+ if($('np'))$('np').onclick=function(){ask('New playlist','Playlist name','Create',function(n){sk.call('musNewPlaylist',{name:n}).then(function(r){if(r.ok===false)toast(r.error);else if(S.folder&&r.lib){var p=r.lib.playlists[r.lib.playlists.length-1];if(p)sk.call('musMoveToFolder',{id:p.id,folder:S.folder})}reloadLib().then(draw)})})};
+ if($('fr'))$('fr').onclick=function(){ask('Rename folder',inF.name,'Rename',function(n){sk.call('musRenameFolder',{id:inF.id,name:n}).then(function(){reloadLib().then(draw)})})};
+ if($('fd'))$('fd').onclick=function(){modal('<div class="h2">Delete folder "'+esc(inF.name)+'"?</div><div class="mut sm">The playlists inside move back to your library. Nothing else is deleted.</div><div class="row"><div class="sp"></div><button id="n" data-nav>Cancel</button><button id="y" class="d" data-nav>Delete folder</button></div>',function(o,c){o.querySelector('#n').onclick=c;o.querySelector('#y').onclick=function(){c();sk.call('musDeleteFolder',{id:inF.id}).then(function(){S.folder='';reloadLib().then(draw)})}})}}
+function menuFor(t){var pl=t.dataset.pl,fo=t.dataset.fo,F=S.lib.folders||[];
+ if(fo){var f=F.filter(function(x){return x.id===fo})[0];modal('<div class="h2">'+esc(f.name)+'</div><div class="list"><button data-nav-first id="o" data-nav>Open</button><button id="r" data-nav>Rename</button><button id="d" class="d" data-nav>Delete folder</button></div>',function(o,c){o.querySelector('#o').onclick=function(){c();S.folder=fo;draw()};o.querySelector('#r').onclick=function(){c();ask('Rename folder',f.name,'Rename',function(n){sk.call('musRenameFolder',{id:fo,name:n}).then(function(){reloadLib().then(draw)})})};o.querySelector('#d').onclick=function(){c();sk.call('musDeleteFolder',{id:fo}).then(function(){reloadLib().then(draw)})}});return}
+ var p=S.lib.playlists.filter(function(x){return x.id===pl})[0];
+ modal('<div class="h2">'+esc(p.name)+'</div><div class="list"><button data-nav-first id="o" data-nav>Open</button><button id="m" data-nav>Move to folder…</button>'+(p.folder?'<button id="u" data-nav>Take out of folder</button>':'')+'<button id="r" data-nav>Rename</button><button id="d" class="d" data-nav>Delete playlist</button></div>',function(o,c){
+  o.querySelector('#o').onclick=function(){c();openPL(pl)};o.querySelector('#m').onclick=function(){c();folderPicker(function(fid){sk.call('musMoveToFolder',{id:pl,folder:fid}).then(function(){toast('Moved');reloadLib().then(draw)})})};
+  if(o.querySelector('#u'))o.querySelector('#u').onclick=function(){c();sk.call('musMoveToFolder',{id:pl,folder:''}).then(function(){reloadLib().then(draw)})};
+  o.querySelector('#r').onclick=function(){c();ask('Rename playlist',p.name,'Rename',function(n){sk.call('musRename',{id:pl,name:n}).then(function(){reloadLib().then(draw)})})};
+  o.querySelector('#d').onclick=function(){c();modal('<div class="h2">Delete "'+esc(p.name)+'"?</div><div class="row"><div class="sp"></div><button id="n" data-nav>Cancel</button><button id="y" class="d" data-nav>Delete</button></div>',function(o2,c2){o2.querySelector('#n').onclick=c2;o2.querySelector('#y').onclick=function(){c2();sk.call('musDeletePlaylist',{id:pl}).then(function(){S.plId='';reloadLib().then(draw)})}})}})}
+function folderPicker(cb){var F=S.lib.folders||[];modal('<div class="h2">Move to which folder?</div><div class="list">'+(F.length?F.map(function(f){return '<button data-nav data-f="'+esc(f.id)+'">📁 '+esc(f.name)+'</button>'}).join(''):'<div class="mut sm">You have no folders yet.</div>')+'<button id="nw" data-nav>＋ New folder</button></div><div class="row"><div class="sp"></div><button id="x" data-nav>Cancel</button></div>',function(o,c){o.querySelector('#x').onclick=c;o.querySelector('.list').onclick=function(e){var b=e.target.closest('[data-f]');if(b){c();cb(b.dataset.f)}};o.querySelector('#nw').onclick=function(){c();ask('New folder','Folder name','Create',function(n){sk.call('musNewFolder',{name:n}).then(function(r){var f=r.lib&&r.lib.folders[r.lib.folders.length-1];if(f)cb(f.id)})})}})}
+/* ---------- a playlist / liked ---------- */
+function openPL(id){S.plId=id;S.view='library';[].forEach.call(document.querySelectorAll('.nv'),function(b){b.classList.toggle('on',b.dataset.v==='library')});vPlaylist()}
+function vPlaylist(){var v=$('view'),id=S.plId,p=(S.lib.playlists||[]).filter(function(x){return x.id===id})[0]||{name:'Playlist'};v.innerHTML='<div class="empty">Loading…</div>';
+ sk.call('musPlaylist',{id:id}).then(function(r){if(!r.ok){v.innerHTML='<div class="empty">'+esc(r.error)+'</div>';return}var t=r.tracks||[];
+  v.innerHTML='<div class="crumb"><button id="bk" data-nav>← Back</button><span class="h1">'+esc(r.name)+'</span><span class="mut sm">'+t.length+' songs</span><div class="sp"></div><button class="p" id="pa" data-nav>▶ Play</button><button id="ps" data-nav>🔀 Shuffle</button><button id="pm" data-nav>⋯</button></div><div id="tl">'+(t.length?rows(t):'<div class="empty">Nothing here yet. Search for songs and press ＋.</div>')+'</div>';
+  $('bk').onclick=function(){S.plId='';draw()};$('pa').onclick=function(){if(t.length)playList(t,0,r.name)};$('ps').onclick=function(){if(t.length)sk.call('musPlay',{queue:t.slice(0,200),start:Math.floor(Math.random()*Math.min(200,t.length)),shuffle:true,src:r.name})};
+  $('pm').onclick=function(){menuFor({dataset:{pl:id}})};if(id==='loved'||id==='history')$('pm').style.display='none';
+  wireRows($('tl'),t,r.name);
+  $('tl').addEventListener('contextmenu',function(e){var rr=e.target.closest('.tr');if(!rr||id==='loved'||id==='history')return;e.preventDefault();var tr=t[+rr.dataset.i];modal('<div class="h2">'+esc(tr.title)+'</div><div class="list"><button data-nav-first id="x" class="d" data-nav>Remove from this playlist</button></div>',function(o,c){o.querySelector('#x').onclick=function(){c();sk.call('musRemoveFrom',{id:id,trackId:tr.id}).then(function(){reloadLib().then(vPlaylist)})}})})})}
+function vLiked(){S.plId='loved';vPlaylist()}
+/* ---------- add to playlist: folders are folders here too ---------- */
+function pickPL(track){var L=S.lib,F=L.folders||[],at='';
+ modal('<div id="pt"></div><div class="list" id="pl"></div><div class="row"><div class="sp"></div><button id="x" data-nav>Close</button></div>',function(o,close){
+  function d(){var h=at?'<div class="row"><button id="up" data-nav>←</button><div class="h2">📁 '+esc((F.filter(function(f){return f.id===at})[0]||{}).name)+'</div></div>':'<div class="h2">Add to playlist</div>';o.querySelector('#pt').innerHTML=h+'<div class="sm mut" style="margin-top:4px">'+esc(track.title)+'</div>';
+   var html='';if(!at){html+='<button data-nav data-new="1">＋ New playlist</button>'+F.map(function(f){var n=L.playlists.filter(function(p){return p.folder===f.id}).length;return '<button data-nav data-fo="'+esc(f.id)+'" class="row"><span>📁</span><b style="flex:1;text-align:left">'+esc(f.name)+'</b><span class="mut sm">'+n+' ›</span></button>'}).join('')}
+   var ps=L.playlists.filter(function(p){return (p.folder||'')===at});html+=ps.map(function(p){return '<button data-nav data-p="'+esc(p.id)+'" class="row">'+(p.cover?'<img src="'+esc(p.cover)+'" style="width:30px;height:30px;border-radius:5px">':'<span>♪</span>')+'<b style="flex:1;text-align:left">'+esc(p.name)+'</b><span class="mut sm">'+p.count+'</span></button>'}).join('');if(at&&!ps.length)html+='<div class="mut sm" style="padding:8px">No playlists in this folder.</div>';
+   o.querySelector('#pl').innerHTML=html;if(o.querySelector('#up'))o.querySelector('#up').onclick=function(){at='';d()};var f=o.querySelector('#pl button');if(f)f.focus()}
+  o.querySelector('#x').onclick=close;
+  o.querySelector('#pl').onclick=function(e){var b=e.target.closest('button');if(!b)return;if(b.dataset.fo){at=b.dataset.fo;d();return}
+   if(b.dataset.new){close();ask('New playlist','Playlist name','Create',function(n){sk.call('musNewPlaylist',{name:n,track:track}).then(function(r){if(r.ok===false){toast(r.error);return}toast('Added to '+n);reloadLib()})});return}
+   if(b.dataset.p){close();sk.call('musAddTo',{id:b.dataset.p,track:track}).then(function(r){toast(r.ok===false?r.error:'Added');reloadLib()})}};d()})}
+/* ---------- search: clean songs first, the right YouTube version when you play ---------- */
+function vSearch(){var v=$('view');v.innerHTML='<div class="row" style="margin-bottom:14px"><input id="q" style="flex:1" placeholder="Songs, artists, albums…" value="'+esc(S.cat.q)+'" data-nav-first><button class="p" id="go" data-nav>Search</button></div><div class="mut sm" style="margin-bottom:10px">Results come from a music catalog. When you play one, SKMusic finds the studio version on YouTube and skips live versions, covers and duplicates.</div><div id="sr"></div>';
+ function run(){var q=$('q').value.trim();if(!q)return;S.cat.q=q;$('sr').innerHTML='<div class="empty">Searching…</div>';sk.call('musCatalog',{q:q,limit:60}).then(function(r){if(!r.ok){$('sr').innerHTML='<div class="empty">'+esc(r.error)+'</div>';return}S.cat.items=r.items;show()})}
+ function show(){var it=S.cat.items;if(!it)return;$('sr').innerHTML=it.length?rows(it):'<div class="empty">No songs found for “'+esc(S.cat.q)+'”.</div>';var box=$('sr');box.onclick=null;wireOnce(box,it)}
+ $('go').onclick=run;$('q').onkeydown=function(e){if(e.key==='Enter')run()};if(S.cat.items)show();else $('q').focus()}
+function wireOnce(box,list){var n=box.cloneNode(true);box.parentNode.replaceChild(n,box);wireRows(n,list,'Search')}
+/* ---------- queue + lyrics ---------- */
+function vQueue(){var v=$('view');v.innerHTML='<div class="h1" style="margin-bottom:12px">Queue</div><div id="ql"><div class="empty">Loading…</div></div>';sk.call('musQueue').then(function(r){var l=r.list||[];if(!l.length){$('ql').innerHTML='<div class="empty">Nothing is queued. Play a song or a playlist.</div>';return}$('ql').innerHTML=l.map(function(t,i){return '<button class="tr'+(i===r.idx?' cur':'')+'" data-nav data-i="'+i+'">'+art(t.thumb)+'<div class="m"><b>'+esc(t.title)+'</b><span class="sm mut">'+esc(t.artist)+'</span></div><span class="sm mut">'+(i===r.idx?'Now playing':'')+'</span></button>'}).join('');$('ql').onclick=function(e){var b=e.target.closest('.tr');if(b)sk.call('musJump',{idx:+b.dataset.i})}})}
+function vLyrics(){var v=$('view'),t=S.st.track;if(!t){v.innerHTML='<div class="empty">Play a song to see its lyrics.</div>';return}
+ v.innerHTML='<div class="h1">'+esc(t.title)+'</div><div class="mut" style="margin-bottom:14px">'+esc(t.artist)+'</div><div id="ly"><div class="empty">Looking for lyrics…</div></div>';
+ if(S.lyrFor===t.id&&S.lyr)return drawLyr();S.lyrFor=t.id;S.lyr=null;sk.call('musLyrics',{track:t}).then(function(r){S.lyr=r;if(S.view==='lyrics')drawLyr()})}
+function drawLyr(){var r=S.lyr,e=$('ly');if(!e)return;if(!r||!r.lines||!r.lines.length){e.innerHTML='<div class="empty">No lyrics found for this song.</div>';return}e.innerHTML=r.lines.map(function(l,i){return '<div class="lr" data-t="'+(l.t==null?'':l.t)+'" id="l'+i+'">'+esc(l.text!=null?l.text:l)+'</div>'}).join('')}
+function lyrTick(){if(S.view!=='lyrics'||!S.lyr||!S.lyr.synced)return;var ls=document.querySelectorAll('.lr'),a=-1,t=S.st.t||0;for(var i=0;i<ls.length;i++){if(+ls[i].dataset.t<=t+.2)a=i;else break}var on=document.querySelector('.lr.on');if(on&&on===ls[a])return;if(on)on.classList.remove('on');if(ls[a]){ls[a].classList.add('on');ls[a].scrollIntoView({block:'center'})}}
+/* ---------- player bar ---------- */
+function drawBar(){var s=S.st,t=s.track;$('tt').textContent=t?t.title:'Nothing playing';$('ta').textContent=t?t.artist:'';if(t&&t.thumb){if($('cv').dataset.s!==t.thumb){$('cv').src=t.thumb;$('cv').dataset.s=t.thumb}}else{$('cv').removeAttribute('src');$('cv').dataset.s=''}
+ $('pp').textContent=s.playing?'⏸':'▶';$('sh').style.color=s.shuffle?'var(--ac)':'';$('lp').style.color=s.loop&&s.loop!=='off'?'var(--ac)':'';$('lp').textContent=s.loop==='one'?'🔂':'🔁';
+ $('hv').textContent=s.loved?'♥':'♡';$('hv').style.color=s.loved?'var(--ac)':'';$('t0').textContent=fmt(s.t);$('t1').textContent=fmt(s.d);if(!S.seeking)$('sb').value=s.d?Math.round(1000*s.t/s.d):0;if(document.activeElement!==$('vl')&&s.vol!=null)$('vl').value=s.vol}
+$('pp').onclick=function(){sk.call('musToggle')};$('nx').onclick=function(){sk.call('musNext')};$('pv').onclick=function(){sk.call('musPrev')};$('sh').onclick=function(){sk.call('musShuffle')};$('lp').onclick=function(){sk.call('musLoop')};
+$('hv').onclick=function(){if(S.st.track)love(S.st.track)};$('vl').oninput=function(){sk.call('musVol',{v:+this.value})};
+$('sb').onmousedown=$('sb').onkeydown=function(){S.seeking=true};$('sb').onchange=function(){S.seeking=false;if(S.st.d)sk.call('musSeek',{t:S.st.d*this.value/1000})};
+$('ov').onclick=function(){sk.call('appOverlay',{kind:'music'}).then(function(r){toast(r.on?'Overlay on. Right-click it to close.':'Overlay off')})};
+sk.on(function(ch,p){if(ch==='skmusic:state'){var ch0=S.st.track&&S.st.track.id;S.st=p;drawBar();if(p.track&&p.track.id!==ch0){if(S.view==='lyrics')vLyrics();if(S.view==='queue')vQueue();[].forEach.call(document.querySelectorAll('.tr'),function(r){})}lyrTick()}else if(ch==='skmusic:lib'){reloadLib().then(function(){if(S.view==='library'&&!S.plId)draw()})}else if(ch==='overlay:state'&&p.kind==='music'){$('ov').classList.toggle('p',p.on)}});
+document.addEventListener('keydown',function(e){var typing=/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement||{}).tagName)&&document.activeElement.type!=='range';if(e.key===' '&&!typing){e.preventDefault();sk.call('musToggle')}else if((e.ctrlKey&&e.key==='k')||(e.key==='/'&&!typing)){e.preventDefault();go('search');setTimeout(function(){var q=$('q');if(q)q.focus()},30)}else if(e.key==='MediaPlayPause')sk.call('musToggle')});
+window.LITE_PAD={lb:function(){var i=VIEWS.indexOf(S.view);go(VIEWS[(i+VIEWS.length-1)%VIEWS.length])},rb:function(){var i=VIEWS.indexOf(S.view);go(VIEWS[(i+1)%VIEWS.length])},x:function(){sk.call('musToggle')},y:function(){go('search');setTimeout(function(){var q=$('q');if(q)q.focus()},30)},start:function(){$('ov').click()},
+ back:function(){var o=document.querySelector('.ov');if(o){o.remove();return}if(S.plId){S.plId='';draw()}else if(S.folder){S.folder='';draw()}}};
+sk.call('musSignInSaved').then(function(r){if(r&&r.ok)start();else showLogin(r&&!r.none?r.error:'')});
+</script></body></html>

@@ -1,4 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, globalShortcut, safeStorage, Tray, Menu, Notification, nativeImage, screen, desktopCapturer, session } = require('electron');
+// Lite mode: `SKBox.exe --lite=servers|music|mic` runs one small app from SKExtras and nothing else.
+{ const lm = (process.argv.find(a => /^--lite=/.test(a)) || '').slice(7); if (lm) { require('./litemain').run(lm); return; } }
 const { spawn, execFile } = require('child_process');
 const path = require('path'), fs = require('fs'), crypto = require('crypto'), os = require('os');
 const { RemoteHost } = require('./lib/remote'), { PadMapper } = require('./lib/padmap'), bt = require('./lib/bluetooth'), wifi = require('./lib/wifi'), covers = require('./lib/covers'), { HelperClient } = require('./lib/helperClient');
@@ -169,7 +171,12 @@ const roms = require('./lib/roms').create({
 const gameinfo = require('./lib/gameinfo').create({ store, progress: (f, t) => send('info:progress', { found: f, total: t }) });
 // SKServers (Minecraft server hosting) and the App Store.
 let playit = null;   // made right after the servers; the servers tell it when they start and stop
-const skx = require('./lib/skextras').create({ store });
+const LITE_RES = app.isPackaged ? path.join(process.resourcesPath, 'lite') : path.join(__dirname, '..', 'lite');
+const skx = require('./lib/skextras').create({ store, resDir: LITE_RES, shell, execPath: process.execPath, execArgs: app.isPackaged ? [] : [app.getAppPath()],
+  startMenuDir: path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'SKExtras'), desktopDir: app.getPath('desktop'),
+  defaultRoot: path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'SKExtras', 'apps'),
+  icon: id => { try { return 'data:image/png;base64,' + fs.readFileSync(path.join(LITE_RES, 'icons', id + '.png')).toString('base64'); } catch { return ''; } },
+  drives: async () => { const r = await servers.run('sksDrives', {}); return (r && r.drives) || []; } });
 const servers = require('./lib/servers').create({ store, dir: app.getPath('userData'), send, roots: { shots: path.join(app.getPath('pictures'), 'SKBox'), downloads: app.getPath('downloads'), desktop: app.getPath('desktop'), documents: app.getPath('documents'), data: app.getPath('userData') }, openPath: p => shell.openPath(p), copy: t => { try { require('electron').clipboard.writeText(t); } catch {} }, desktop: () => app.getPath('desktop'),
   resizeIcon: async f => { const img = nativeImage.createFromPath(String(f)); if (img.isEmpty()) return null; const sz = img.getSize(), side = Math.min(sz.width, sz.height), sq = img.crop({ x: Math.floor((sz.width - side) / 2), y: Math.floor((sz.height - side) / 2), width: side, height: side }); return sq.resize({ width: 64, height: 64, quality: 'best' }).toPNG(); },   // Minecraft wants a 64x64 square PNG
   onState: v => { if (playit) playit.onServer(v); },

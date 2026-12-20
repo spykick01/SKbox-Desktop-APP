@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="lite.css">
+<style>html,body{background:transparent;overflow:hidden}
+#o{height:100%;display:flex;align-items:center;gap:10px;padding:0 14px;background:rgba(14,17,22,.9);border:1px solid #2a323d;border-radius:99px;-webkit-app-region:drag}
+#i{width:12px;height:12px;border-radius:50%;background:#22c55e;flex:none}.m #i{background:#ef4444}
+#l{font-weight:800;font-size:13px;letter-spacing:.5px}.m #l{color:#fca5a5}
+#b{flex:1;height:6px;background:#2a323d;border-radius:3px;overflow:hidden}#b i{display:block;height:100%;width:0;background:#22c55e;transition:width .06s}.m #b i{background:#475569}</style></head>
+<body><div id="o"><span id="i"></span><span id="l">MIC LIVE</span><div id="b"><i id="v"></i></div></div>
+<script>var $=function(i){return document.getElementById(i)};
+sk.on(function(ch,p){if(ch!=='mic:level')return;document.body.firstChild;$('o').classList.toggle('m',!!p.muted);$('l').textContent=p.off?'MIC OFF':p.muted?'MUTED':'MIC LIVE';$('v').style.width=(p.muted||p.off?0:Math.min(100,p.level*100))+'%'});
+document.addEventListener('contextmenu',function(e){e.preventDefault();sk.call('appHide')});</script></body></html>

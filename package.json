@@ -59,6 +59,12 @@
     "electronVersion": "33.4.9",
     "electronDist": "node_modules/electron/dist",
     "afterPack": "build/vmp-sign.js",
-    "npmRebuild": false
+    "npmRebuild": false,
+    "extraResources": [
+      {
+        "from": "lite",
+        "to": "lite"
+      }
+    ]
   }
 }

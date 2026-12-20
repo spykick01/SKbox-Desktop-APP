@@ -6,7 +6,7 @@
     { id: 'skchat', name: 'SKchat', kind: 'web', url: 'https://sksmpchat.netlify.app/chat', art: 'assets/skchat.png', grad: 'linear-gradient(160deg,#0e4a5c,#0b1020)', tag: 'Chat, calls and friends' },
     { id: 'skmusic', name: 'SKMusic', kind: 'music', url: 'https://sksmpchat.netlify.app/skmusic', art: 'assets/skmusic.png', grad: 'linear-gradient(160deg,#6b1fa0,#14081f)', tag: 'Keeps playing while you game' },
     { id: 'skservers', name: 'SKServers', kind: 'screen', screen: 'servers', art: 'assets/skservers.svg', grad: 'linear-gradient(160deg,#14532d,#052e16)', tag: 'Make and run Minecraft servers' },
-    { id: 'skextras', name: 'SKExtras', kind: 'extras', art: 'assets/skextras.png', grad: 'linear-gradient(160deg,#0c4a6e,#0b1020)', tag: 'Lite apps: servers, music, mic' },
+    { id: 'skextras', name: 'SKExtras', kind: 'extras', art: 'assets/skextras.png', grad: 'linear-gradient(160deg,#0c4a6e,#0b1020)', tag: 'Install SKServers LITE, SKMusic LITE and SKMic' },
     { id: 'skstore', name: 'SKStore', kind: 'screen', screen: 'store', art: 'assets/skstore.svg', grad: 'linear-gradient(160deg,#1e3a8a,#0b1020)', tag: 'Featured games and apps' },
   ];
   const PACKS = [
@@ -533,18 +533,11 @@
     if (S.screen === 'home' && !S.players[1] && a === 'start') { const p1 = K.padIndexOf(0); if (idx !== p1 && K.pads().length > 1) { K.assignPads(p1, idx); go('profiles', { slot: 1 }); } }
   };
   const activeUser = () => (S.players[S.active] || S.players[0] || { u: 'guest' }).u;
-  // SKExtras: separate, lightweight apps that share SKBox's servers and SKMusic account
-  async function openExtras() {
-    const st = await sk.extras.do('sxStatus');
-    const go2 = async app => { const r = await sk.extras.do('sxLaunch', { app }); if (!r || !r.ok) toast((r && r.error) || 'Could not open SKExtras'); else toast('Opening\u2026'); };
-    if (!st || !st.found) return menu('SKExtras is not installed yet', [{ label: 'I already have it: find SKExtras.exe\u2026', fn: async () => { const f = await sk.pickFile('exe'); if (!f) return; const r = await sk.extras.do('sxSetPath', { path: f }); toast(r && r.ok ? 'Found it' : ((r && r.error) || 'Could not use that file')); } }, { label: 'How to get it', fn: () => toast('Install SKExtras-Setup from its release, then open this tile again.') }]);
-    menu('SKExtras', [{ label: 'SKServers LITE', fn: () => go2('servers') }, { label: 'SKMusic LITE', fn: () => go2('music') }, { label: 'SKMic', fn: () => go2('mic') }, { label: 'Open SKExtras (install, update, move apps)', fn: () => go2('hub') }]);
-  }
   async function openApp(a) {
     if (a.kind) { sk.stats.touch(a.id); (S.stats = S.stats || {})[a.id] = Object.assign({ ms: 0, n: 0 }, S.stats[a.id], { last: Date.now() }); }
     if (a.kind === 'screen') { go(a.screen); return; }
     if (a.kind === 'music') { go('music'); return; }
-    if (a.kind === 'extras') { openExtras(); return; }
+    if (a.kind === 'extras') { go('extras'); return; }
     if (a.kind === 'web') { go('web', { app: a }); return; }
     const payload = replace => ({ id: a.id, name: a.name, exe: a.exe, args: a.args, cover: a.cover, fs: a.fs || 'auto', compat: !!a.compat, replace: !!replace });
     const run = async replace => { const stop = K.loading ? K.loading.show({ title: a.name, cover: a.cover ? fileUrl(a.cover) : '', grad: gradFor(a.name), what: 'Launching' }) : busy('Launching ' + a.name + '\u2026'); const r = await sk.launch(payload(replace)); setTimeout(stop, 700); if (!r.ok) toast(r.error || 'Could not launch.'); };
@@ -666,7 +659,7 @@
 
   // ---------- settings ----------
   const NEWS = [
-    ['SKExtras, Ducky Pond and menu sounds', 'New SKExtras tile: separate lightweight apps (SKServers LITE, SKMusic LITE, SKMic) that use the same servers and SKMusic account as SKBox. New theme Ducky Pond with your floating-ducks video as a live background, duck icons, duck cursor, drifting ducks and quack sounds, plus Ducky Pond and Duck Cove packs. Settings > Backgrounds & sound > Menu sounds lets you pick the UI sound set for any theme (new: Duck quacks, Pop, Singing bowl, Robot). SKMusic: playlists in folders, search shows clean songs and finds the right YouTube version when you play.'],
+    ['SKExtras, Ducky Pond and menu sounds', 'SKExtras (new tile on Home or in the Library) is where you install the Lite apps: SKServers LITE, SKMusic LITE and SKMic. Pick any drive or folder, then update, move, reinstall or uninstall them from there. Each one opens in its own small window and uses the same servers and SKMusic account as SKBox. New theme Ducky Pond uses your floating-ducks video as a live background, with duck icons, a duck cursor, drifting ducks and quack sounds, plus Ducky Pond and Duck Cove packs. Settings > Backgrounds & sound > Menu sounds lets you pick the UI sound set for any theme. SKMusic: playlists in folders, and search shows clean songs and finds the right YouTube version when you play.'],
     ['V2 redesigned, packs that change everything', 'SKBox V2 is now a rail plus a 3D cover-flow with the selected game as the backdrop. Themes bring their own sounds, cursor, icon colors, panel decorations and page transitions, and theme packs also pick the home layout and loading screen. SKMusic always shows song pictures. The mouse Back button no longer covers titles.'],
     ['SKBox V2, theme packs, themes that add things, a new SKMusic', 'SKBox V2 is a full redesign with its own themes. Theme packs set the theme, live background, music, decorations and tile shapes in one go (5 for V1, 3 for V2). Themes now add falling snow, petals and sparks and give app tiles their own shapes. Twelve more live backgrounds, a redesigned SKMusic, better mouse and keyboard use, and Home from the SK menu works over fullscreen Cemu.'],
     ['Live backgrounds, eight more themes, Project mode fixes', 'Twelve animated backgrounds (Settings > Backgrounds > Live), eight more themes, an SFTP host box that understands sftp://host:2022, and Project mode that tries three ways to switch the screen and tells you what Windows said.'],
