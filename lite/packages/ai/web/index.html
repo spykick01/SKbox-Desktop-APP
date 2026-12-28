@@ -229,7 +229,7 @@ function startCall(){var c=S.cur;if(!c||CALL)return;
  var $c=function(i){return o.querySelector('#'+i)};$c('cx').onclick=endCall;$c('cmute').onclick=function(){CALL.muted=!CALL.muted;this.innerHTML=CALL.muted?'&#128263; Unmute':'&#127908; Mute';if(CALL.muted){stopRec();callState('Muted')}else{callListen()}};
  $c('cint').className='chip'+(CALL.interrupt?' on':'');$c('cint').onclick=function(){CALL.interrupt=!CALL.interrupt;localStorage.skaiInterrupt=CALL.interrupt?'1':'0';this.className='chip'+(CALL.interrupt?' on':'');callWarn(CALL.interrupt?'Interrupt mode is on. Wear headphones so they do not hear themselves.':'')};
  $c('cscr').onclick=callShare;$c('clook').onclick=function(){callSend('(I am sharing my screen. Look at it and tell me what you see.)')};var snd=function(){var v=$c('ctype').value.trim();if(v){$c('ctype').value='';callSend(v)}};$c('csend').onclick=snd;$c('ctype').onkeydown=function(e){if(e.key==='Enter')snd()};
- if(S.st.stt&&(/Electron/.test(navigator.userAgent)||!S.st.settings.internet))SR=LocalSR;
+ if(S.st.stt)SR=LocalSR;
  if(!SR){callWarn('Voice input is not available in this window. You can type below, and the AIs will still speak. For talking, open SKAI in Chrome or Edge.');CALL.noSR=true;var ob=document.createElement('button');ob.textContent='Open in browser';ob.onclick=function(){window.open(location.origin+'/?call='+c.id,'_blank')};$c('cwarn').appendChild(ob)}
  callState('Listening\u2026');callListen();}
 function $cl(i){var o=document.getElementById('callov');return o&&o.querySelector('#'+i)}
@@ -242,7 +242,7 @@ LocalSR.prototype.start=function(){var me=this,ctx,stream,buf=[],pre=[],quiet=0,
  navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}).then(function(s){if(dead){s.getTracks().forEach(function(t){t.stop()});return}stream=s;ctx=new AudioContext({sampleRate:16000});var p=ctx.createScriptProcessor(4096,1,1);me.node=p;
   p.onaudioprocess=function(e){if(!CALL||(!CALL.interrupt&&(CALL.speaking||CALL.q.length))){buf=[];pre=[];return}var d=new Float32Array(e.inputBuffer.getChannelData(0)),sum=0;for(var i=0;i<d.length;i++)sum+=d[i]*d[i];var loud=Math.sqrt(sum/d.length)>0.015;
    if(!buf.length){pre.push(d);if(pre.length>2)pre.shift();if(loud){buf=pre;pre=[];quiet=0;callCap('You','Listening\u2026',true)}return}
-   buf.push(d);quiet=loud?0:quiet+1;if(quiet>=4||buf.length>100){var u=buf;buf=[];send(u)}};
+   buf.push(d);quiet=loud?0:quiet+1;if(quiet>=3||buf.length>100){var u=buf;buf=[];send(u)}};
   ctx.createMediaStreamSource(s).connect(p);p.connect(ctx.destination)}).catch(function(){if(CALL){CALL.muted=true;callWarn('Microphone blocked or missing. Check Windows Settings > Privacy > Microphone, then press Unmute.')}});
  function send(u){callCap('You','Writing it down\u2026',true);api('/stt','POST',{wav:wav(u)}).then(function(r){if(dead||!CALL)return;if(!r.ok){callWarn(r.error);return}if(!r.text){callWarn('I did not catch that. Try again, a bit louder.');return}callWarn('');var res=[{transcript:r.text}];res.isFinal=true;me.onresult&&me.onresult({resultIndex:0,results:[res]})})}
  function wav(u){var n=u.length*u[0].length,v=new DataView(new ArrayBuffer(44+n*2)),o=44;function t(at,s){for(var i=0;i<s.length;i++)v.setUint8(at+i,s.charCodeAt(i))}t(0,'RIFF');v.setUint32(4,36+n*2,true);t(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);t(36,'data');v.setUint32(40,n*2,true);
