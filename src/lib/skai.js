@@ -117,6 +117,7 @@ function create(ctx) {
     if (x.type === 'write_file') { const f = safeFile(a.path); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, x.body); return 'Saved ' + f; }
     if (x.type === 'download_model') { if (!settings.internet) throw offlineErr(); startPull('ollama', a.model); return 'Download started: ' + a.model + ' (progress is on the Models page)'; }
     if (x.type === 'create_ai') { if (!a.name || find(a.name)) throw new Error('Give a new, unused name.'); const n = cleanAgent({ name: a.name, role: a.role, model: a.model, provider: a.model ? 'ollama' : '', persona: x.body }); agents.push(n); saveAgents(); emit('agents', { agents }); return 'Created ' + n.name; }
+    if (x.type === 'create_team') { const code = 'qwen2.5-coder:7b', ids = [agent.id].filter(i => i !== 'quick'); for (const [name, role, persona] of TEAM) { const n = cleanAgent({ name: free(name), role, persona: persona + '\n' + x.body }); if (role === 'Programmer' && (x.args.have || '').includes(code)) { n.provider = 'ollama'; n.model = code; } agents.push(n); ids.push(n.id); } saveAgents(); emit('agents', { agents }); createChat({ type: 'group', title: a.name, agentIds: ids, topic: x.body.slice(-300), mode: 'mentions' }); return 'Sage, Atlas, Forge and Pixel are in the group "' + a.name + '"'; }
     if (x.type === 'create_group') { const ids = String(a.members || '').split(',').map(find).filter(Boolean).map(g => g.id); if (!ids.includes(agent.id)) ids.unshift(agent.id); if (ids.length < 2) throw new Error('A group needs another AI that exists.'); createChat({ type: 'group', title: a.name || 'Project', agentIds: ids }); return 'Group "' + (a.name || 'Project') + '" is in your chat list'; }
     if (x.type === 'rename_self') { if (!a.name || find(a.name)) throw new Error('Give a new, unused name.'); agent.name = cleanAgent({ name: a.name }).name; saveAgents(); emit('agents', { agents }); return 'Renamed to ' + agent.name; }
     throw new Error('That action does not exist.');
@@ -131,6 +132,7 @@ function create(ctx) {
   function intent(text, me, have) {
     const t = String(text).trim(), out = [], add = (type, args, body) => out.push({ id: uid('x'), type, args, body: body || '', status: 'waiting' });
     if (t[0] === '/' || /^(how|why|what|did|do not|don'?t)\b/i.test(t) || /\b(don'?t|do not|never)\s+(create|make|download|rename)/i.test(t)) return out;
+    if (/\b(creat\w+|mak(e|ing)|build\w*|start\w*)\b/i.test(t) && /\bgame\b/i.test(t) && !/\b(ai|bot|agent)\b/i.test(t) && !agents.some(a => a.role === 'Lore writer')) { add('create_team', { name: 'Game team' }, TEAM.map(m => m[0] + ': ' + m[1]).join('\n') + '\n\nProject: ' + t.slice(0, 500)); return out; }
     const code = /\b(cod(e|er|ing)|program\w*)\b/i.test(t), see = /\b(screen\w*|vision|pictures?|images?)\b/i.test(t);
     const pick = see ? (os.totalmem() > 15e9 ? 'gemma3:12b' : 'gemma3:4b') : code ? 'qwen2.5-coder:7b' : '';
     const got = m => have.some(h => h === m || h === m + ':latest');
@@ -150,6 +152,20 @@ function create(ctx) {
       const mem = named.length ? named : made ? [made] : newest ? [newest.name] : []; add('create_group', { name: 'Team', members: mem.join(',') });
     }
     return out;
+  }
+  const TEAM = [['Sage', 'Lore writer', 'You write the world, history, characters and quests. Keep lore consistent and save it to lore.md.'], ['Atlas', 'Level designer', 'You design top-down maps, dungeons, puzzles and items, Zelda-like but original.'], ['Forge', 'Programmer', 'You write complete, working game code and save it as project files.'], ['Pixel', 'Art director', 'You define the art style, camera, models and UI, and write asset lists.']];
+  const free = base => { let n = base; for (let i = 2; agents.some(a => a.name.toLowerCase() === n.toLowerCase()); i++) n = base + i; return n; };
+  // clean up what small models write: model names used as AI names, repeats, empty details, models that are not installed
+  function tidy(acts, have) {
+    const seen = new Set();
+    return acts.filter(x => {
+      if (!String(x.body || '').trim()) x.body = '';
+      if (x.type === 'create_ai') {
+        const a = x.args; if (a.model && !have.includes(a.model)) a.model = '';
+        if (!a.name || /[:\d]|llama|qwen|mistral|gemma|llava|phi|gpt/i.test(a.name)) a.name = free(/cod/i.test((a.name || '') + (a.role || '')) ? 'Forge' : 'Nova');
+      }
+      const key = x.type + JSON.stringify([x.args.name, x.args.role, x.args.path, x.args.model, x.body]); if (seen.has(key)) return false; seen.add(key); return true;
+    });
   }
   async function runWebTools(calls, agent, chat, msg) {
     let out = ''; for (const c of calls.slice(0, 3)) {
@@ -245,6 +261,7 @@ function create(ctx) {
       for (;;) {
         let part = '';
         for await (const c of chatStream(p, model, messages, { temperature: agent.temperature, maxTokens: agent.maxTokens }, run.abort.signal)) { if (!part) emit('status', { chatId: chat.id, agentId: agent.id, text: agent.name + ' is writing\u2026' }); part += c; raw += c; const vis = visibleOf(raw); if (vis.length > shown) { pend += vis.slice(shown); shown = vis.length; msg.text = vis; if (Date.now() - last > 40) { emit('delta', { chatId: chat.id, msgId: msg.id, text: pend }); pend = ''; last = Date.now(); } } }
+        if (!part.trim() && !run.retried && !run.stopped) { run.retried = true; continue; }
         const calls = []; let m; reWeb.lastIndex = 0; while ((m = reWeb.exec(part))) calls.push({ kind: m[1].toLowerCase(), arg: m[2] });
         const reads = agent.id === 'quick' ? [] : parseActs(part).filter(isRead), web = webAllowed(agent) ? calls : [];
         if ((!web.length && !reads.length) || loops >= 4 || run.stopped) break;
@@ -260,7 +277,9 @@ function create(ctx) {
     msg.text = visibleOf(raw).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
     const esc = agent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); msg.text = msg.text.replace(new RegExp('^\\**' + esc + '\\**\\s*[:\\-\u2013]\\s*', 'i'), '').trim();
     const notes = !msg.interrupted ? applyAiCommands(agent, raw) : [];
-    const acts = !msg.interrupted && agent.id !== 'quick' ? parseActs(raw).filter(x => !isRead(x)).slice(0, 6) : []; if (acts.length) msg.actions = acts;
+    let acts = !msg.interrupted && agent.id !== 'quick' ? parseActs(raw).filter(x => !isRead(x)) : [];
+    if (acts.length) { let have = []; try { const o = provider('ollama'); if (o) have = (await listModels(o)).map(v => v.model); } catch {} acts = tidy(acts, have).slice(0, 6); if (!msg.text) msg.text = 'Here is what I want to do. Press Confirm on the ones you want.'; }
+    run.retried = false; if (!raw.trim() && !run.stopped && chat.type === 'dm') notes.push('\u26A0 ' + agent.name + ' gave an empty answer. Send it again, or pick a different model.'); if (acts.length) msg.actions = acts;
     if ((!msg.text && !acts.length) || /^\[?\s*PASS\s*\]?\.?$/i.test(msg.text)) { chat.messages.splice(chat.messages.indexOf(msg), 1); emit('msg-drop', { chatId: chat.id, msgId: msg.id }); notes.forEach(n => { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: n, t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); }); saveChat(chat); return null; }
     if (opt.proactive) { chat.unread = (chat.unread || 0) + 1; }
     emit('msg-end', { chatId: chat.id, msg }); notes.forEach(n => { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: n, t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); });
@@ -468,8 +487,8 @@ function create(ctx) {
         const screen = typeof b.screen === 'string' && /^data:image\//.test(b.screen) && b.screen.length < 3e6 ? b.screen : ''; const um = addMsg(c, { id: uid('m'), role: 'user', name: settings.userName, text, images: images.length ? images : undefined, voice: b.voice ? true : undefined, screen: screen ? true : undefined, t: Date.now() }); c.unread = 0; settings.lastActive = Date.now(); emit('msg', { chatId: c.id, msg: um }); emit('chat', chatMeta(c)); saveChat(c); send(res, 200, { ok: true, msg: um });
         if (c.type === 'dm') { const a0 = agentById(c.members[0].agentId); if (a0 && a0.disabled) { const sm = addMsg(c, { id: uid('m'), role: 'system', text: a0.name + ' is turned off. Turn them on in AIs.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm }); saveChat(c); return; } }
         const me = agentById(((c.members || [])[0] || {}).agentId);
-        if (me && !me.disabled) { let have = []; try { const p = provider('ollama'); if (p) have = (await listModels(p)).map(m => m.model); } catch {} const acts = intent(text, me, have);
-          if (acts.length) { const am = addMsg(c, { id: uid('m'), role: 'agent', agentId: me.id, name: me.name, text: 'Ready. Press Confirm on each step, from the top.', actions: acts, t: Date.now() }); emit('msg', { chatId: c.id, msg: am }); emit('chat', chatMeta(c)); saveChat(c); return; } }
+        if (me && !me.disabled) { let have = []; try { const p = provider('ollama'); if (p) have = (await listModels(p)).map(m => m.model); } catch {} const acts = intent(text, me, have); acts.forEach(x => { if (x.type === 'create_team') x.args.have = have.join(','); });
+          if (acts.length) { const am = addMsg(c, { id: uid('m'), role: 'agent', agentId: me.id, name: me.name, text: acts[0].type === 'create_team' ? 'Great project. Press Confirm and I will set up a team of four and a group chat. Then tell me: who is the hero, and what has gone wrong in the world?' : 'Ready. Press Confirm on each step, from the top.', actions: acts, t: Date.now() }); emit('msg', { chatId: c.id, msg: am }); emit('chat', chatMeta(c)); saveChat(c); return; } }
         runChat(c, { type: 'user', text, screen, voice: !!b.voice }).catch(() => {}); return; }
       if (act === 'stop') { stopChat(c.id); return send(res, 200, { ok: true }); }
       if (act === 'read') { c.unread = 0; saveChat(c); emit('chat', chatMeta(c)); return send(res, 200, { ok: true }); }
