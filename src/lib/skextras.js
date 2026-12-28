@@ -5,6 +5,7 @@ const fs = require('fs'), path = require('path'), cp = require('child_process');
 const APPS = {
   servers: { name: 'SKServers LITE', folder: 'SKServers-LITE', blurb: 'Run and manage your Minecraft servers in a small window. The same servers as SKBox.', accent: '#22c55e' },
   music: { name: 'SKMusic LITE', folder: 'SKMusic-LITE', blurb: 'SKMusic with your playlists and folders, a mini overlay, controller, mouse and keyboard.', accent: '#ec4899' },
+  ai: { name: 'SKAI', folder: 'SKAI', blurb: 'Chat with AI models running on your PC. Group chats where AIs talk to each other, rules and roles, and AIs that message you first. Works on your phone too.', accent: '#8b5cf6' },
   mic: { name: 'SKMic', folder: 'SKMic', blurb: 'Hear yourself, set gain and volume, mute with a hotkey and show an overlay. No voice changers.', accent: '#f97316' }
 };
 const vcmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
@@ -57,7 +58,7 @@ function create(ctx) {
       case 'sxMove': { const old = cfg().apps[a.id]; if (!old) return { ok: false, error: 'It is not installed.' }; if (ctx.running && ctx.running(a.id)) return { ok: false, error: 'Close it first.' }; const r = install(String(a.id), a.parent); if (r.ok && old.dir !== r.dir) { try { fs.rmSync(old.dir, { recursive: true, force: true }); } catch {} } return r; }
       case 'sxLaunch': { const id = String(a.app); if (!APPS[id]) return { ok: false, error: 'Unknown app.' }; if (!appDir(id)) return { ok: false, notInstalled: true, error: APPS[id].name + ' is not installed yet.' };
         try { const c = cp.spawn(ctx.execPath, ctx.execArgs.concat(['--lite=' + id]), { detached: true, stdio: 'ignore' }); c.on('error', () => {}); c.unref(); return { ok: true }; } catch { return { ok: false, error: 'Could not start it.' }; } }
-      case 'sxConfig': { const c = cfg(); if (typeof a.root === 'string') c.root = a.root; if (a.shortcuts) c.shortcuts = { startMenu: !!a.shortcuts.startMenu, desktop: !!a.shortcuts.desktop }; if (a.micHotkey != null) c.micHotkey = String(a.micHotkey).slice(0, 40); if (a.overlayHotkey != null) c.overlayHotkey = String(a.overlayHotkey).slice(0, 40); save(c); Object.keys(c.apps).forEach(shortcuts); return { ok: true, config: c }; }
+      case 'sxConfig': { const c = cfg(); if (typeof a.root === 'string') c.root = a.root; if (a.shortcuts) c.shortcuts = { startMenu: !!a.shortcuts.startMenu, desktop: !!a.shortcuts.desktop }; if (a.micHotkey != null) c.micHotkey = String(a.micHotkey).slice(0, 40); if (a.overlayHotkey != null) c.overlayHotkey = String(a.overlayHotkey).slice(0, 40); if (typeof a.aiAutoStart === 'boolean') { c.aiAutoStart = a.aiAutoStart; try { ctx.setAutoStart && ctx.setAutoStart(a.aiAutoStart); } catch {} } save(c); Object.keys(c.apps).forEach(shortcuts); return { ok: true, config: c }; }
       case 'sxOpenFolder': { const x = cfg().apps[a.id]; if (x) ctx.shell.openPath(x.dir); return { ok: !!x }; }
       default: return null;
     }

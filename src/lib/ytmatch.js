@@ -37,7 +37,7 @@ function scoreCand(it, c) {
 }
 
 function create(ctx) {
-  ctx = ctx || {}; const F = ctx.fetch || ((u, o) => fetch(u, o)), cache = new Map();
+  ctx = ctx || {}; const F = ctx.fetch || ((u, o) => fetch(u, o)), cache = new Map(), inflight = new Map();
   const timed = async (url, ms, opt) => { const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms); try { return await F(url, Object.assign({ signal: ac.signal }, opt || {})); } finally { clearTimeout(t); } };
   async function ytCands(q) {
     try { const r = await timed('https://www.youtube.com/results?search_query=' + encodeURIComponent(q) + '&hl=en&gl=US', 9000, { headers: { 'user-agent': UA, 'accept-language': 'en-US,en;q=0.9', cookie: 'CONSENT=YES+1; SOCS=CAI' } }); if (r.ok) { const it = parseResults(await r.text()); if (it && it.length) return it; } } catch {}
@@ -49,32 +49,71 @@ function create(ctx) {
   const keyOf = it => normT(it.title).slice(0, 60) + '|' + normT(String(it.artist).split(',')[0]).slice(0, 40) + '|' + Math.round((it.dur || 0) / 5);
   // it = { title, artist, dur }  ->  { id, title, artist, dur, thumb, score } or null
   async function match(it) {
-    const k = keyOf(it); if (cache.has(k)) return cache.get(k);
+    const skip = it.skip || [], k = keyOf(it); if (!skip.length && cache.has(k)) return cache.get(k);
     const a = String(it.artist).split(',')[0], qs = [a + ' ' + it.title, it.title + ' ' + a + ' audio']; let best = null;
-    const pick = arr => arr.forEach(c => { const sc = scoreCand(it, c); if (!best || sc > best.score) best = { id: c.id, title: c.title, artist: c.artist, dur: c.dur, thumb: c.thumb, score: sc }; });
-    pick(await ytCands(qs[0])); if (!(best && best.score >= 8)) pick(await ytCands(qs[1]));
-    const out = best && best.score >= 4 ? best : null; if (out) { cache.set(k, out); if (cache.size > 800) cache.delete(cache.keys().next().value); } return out;
+    const ik = k + '|' + skip.join(','); if (inflight.has(ik)) return inflight.get(ik);   // a prefetch and a click share one lookup
+    const pick = arr => arr.forEach(c => { if (skip.indexOf(c.id) > -1) return; const sc = scoreCand(it, c); if (!best || sc > best.score) best = { id: c.id, title: c.title, artist: c.artist, dur: c.dur, thumb: c.thumb, score: sc }; });
+    const task = (async () => {
+      const second = ytCands(qs[1]).then(pick, () => {}); pick(await ytCands(qs[0])); if (!(best && best.score >= 8)) await second;   // both searches start together
+      const out = best && best.score >= (it.min || 4) ? best : null; if (out && !skip.length) { cache.set(k, out); if (cache.size > 800) cache.delete(cache.keys().next().value); } return out;
+    })();
+    inflight.set(ik, task); try { return await task; } finally { inflight.delete(ik); }
   }
-  // song search from a music catalog (iTunes): clean titles, artist, cover art, length. Duplicates and odd versions are filtered out.
+  // ---- music catalog: Deezer first (cover art, artist ids, 30 s previews), iTunes as the backup ----
+  const dzGet = async path => { const r = await timed('https://api.deezer.com/' + path, 8000); if (!r.ok) throw new Error('catalog ' + r.status); const j = await r.json(); if (j && j.error) throw new Error('catalog error'); return j; };
+  const mapDz = t => ({ id: 'dz_' + t.id, dz: String(t.id), title: t.title_short || t.title || '', artist: (t.artist && t.artist.name) || '', aid: (t.artist && t.artist.id) || 0, album: (t.album && t.album.title) || '', thumb: (t.album && (t.album.cover_medium || t.album.cover_big)) || '', dur: t.duration || 0, preview: t.preview || '', explicit: t.explicit_lyrics === true, pending: true });
+  const mapIt = x => ({ id: 'ct:' + x.trackId, title: x.trackName, artist: x.artistName, album: x.collectionName || '', thumb: String(x.artworkUrl100 || '').replace('100x100bb', '300x300bb'), dur: Math.round((x.trackTimeMillis || 0) / 1000), explicit: x.trackExplicitness === 'explicit', pending: true });
+  // drop live versions, covers, remixes and duplicates (unless the search asked for them)
+  function cleanList(list, q) {
+    const want = new Set(BAD_WORDS.filter(w => new RegExp('\\b' + w + '\\b', 'i').test(q || ''))), seen = new Set(), out = [];
+    for (const t of list) {
+      if (!t || !t.title || !t.artist) continue; const full = t.title + ' ' + (t.album || ''); let bad = false, ver = '';
+      BAD_WORDS.forEach(w => { if (new RegExp('\\b' + w + '\\b', 'i').test(full)) { if (want.has(w)) ver += w; else bad = true; } }); if (bad) continue;
+      const k = normT(t.title) + '|' + normT(String(t.artist).split(/,|&/)[0]) + '|' + ver; if (seen.has(k)) continue; seen.add(k); out.push(t);
+    } return out;
+  }
   async function catalog(q, limit) {
-    q = String(q || '').trim().slice(0, 120); if (!q) return { ok: true, items: [] };
-    let j; try { const r = await timed('https://itunes.apple.com/search?media=music&entity=song&limit=' + Math.min(100, limit || 60) + '&term=' + encodeURIComponent(q), 9000); if (!r.ok) throw new Error('catalog ' + r.status); j = await r.json(); } catch (e) { return { ok: false, error: 'Could not reach the music catalog (' + String(e.message || e).slice(0, 60) + ').' }; }
-    const wantBad = new Set(BAD_WORDS.filter(w => new RegExp('\\b' + w + '\\b', 'i').test(q))), seen = new Map(), out = [];
-    for (const x of j.results || []) {
-      if (!x.trackName || !x.artistName || x.kind && x.kind !== 'song') continue;
-      const full = x.trackName + ' ' + (x.collectionName || ''); let bad = false, ver = ''; BAD_WORDS.forEach(w => { if (new RegExp('\\b' + w + '\\b', 'i').test(full)) { if (wantBad.has(w)) ver += w; else bad = true; } }); if (bad) continue;
-      const k = normT(x.trackName) + '|' + normT(x.artistName.split(/,|&/)[0]) + '|' + ver; if (seen.has(k)) { const e = seen.get(k); if (!e.explicit && x.trackExplicitness === 'explicit') e.explicit = true; continue; }
-      const t = { id: 'ct:' + x.trackId, title: x.trackName, artist: x.artistName, album: x.collectionName || '', thumb: String(x.artworkUrl100 || '').replace('100x100bb', '300x300bb'), dur: Math.round((x.trackTimeMillis || 0) / 1000), explicit: x.trackExplicitness === 'explicit', pending: true };
-      seen.set(k, t); out.push(t);
-    }
-    return { ok: true, items: out };
+    q = String(q || '').trim().slice(0, 120); if (!q) return { ok: true, items: [] }; const enc = encodeURIComponent(q), max = Math.min(300, limit || 200);
+    try {
+      const pages = await Promise.all([dzGet('search/track?q=' + enc + '&limit=100'), max > 100 ? dzGet('search/track?q=' + enc + '&limit=100&index=100').catch(() => ({ data: [] })) : { data: [] }]);
+      const l = cleanList([].concat(pages[0].data || [], pages[1].data || []).map(mapDz), q); if (l.length) return { ok: true, items: l.slice(0, max) };
+    } catch {}
+    try { const r = await timed('https://itunes.apple.com/search?media=music&entity=song&limit=' + Math.min(200, max) + '&term=' + enc, 9000); if (!r.ok) throw new Error('catalog ' + r.status); const j = await r.json(); return { ok: true, items: cleanList((j.results || []).filter(x => x.trackName && x.artistName && (!x.kind || x.kind === 'song')).map(mapIt), q) }; }
+    catch (e) { return { ok: false, error: 'Could not reach the music catalog (' + String(e.message || e).slice(0, 60) + ').' }; }
   }
-  const isPending = t => !!(t && /^ct:/.test(String(t.id || '')));
+  async function catalogArtists(q) {
+    try { const r = await dzGet('search/artist?q=' + encodeURIComponent(String(q || '').trim().slice(0, 100)) + '&limit=8'); return { ok: true, items: (r.data || []).filter(a => a && a.name).map(a => ({ id: a.id, name: a.name, pic: a.picture_medium || a.picture || '', fans: a.nb_fan || 0 })) }; }
+    catch { return { ok: true, items: [] }; }
+  }
+  async function artist(id) {
+    id = String(id || '').replace(/\D/g, ''); if (!id) return { ok: false, error: 'No artist.' };
+    try { const [a, top] = await Promise.all([dzGet('artist/' + id), dzGet('artist/' + id + '/top?limit=50').catch(() => ({ data: [] }))]); if (!a || !a.id) throw new Error('none'); return { ok: true, artist: { id: a.id, name: a.name, pic: a.picture_big || a.picture_medium || '', fans: a.nb_fan || 0 }, top: (top.data || []).map(mapDz) }; }
+    catch { return { ok: false, error: 'Could not load that artist.' }; }
+  }
+  async function trackInfo(id) { id = String(id || '').replace(/\D/g, ''); try { const d = await dzGet('track/' + id); return d && d.id ? { ok: true, track: mapDz(d) } : { ok: false }; } catch { return { ok: false, error: 'Song not found.' }; } }
+  const shuf = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  // songs you might like for a playlist: top songs of its artists and of similar artists, minus what it already has
+  async function suggest(tracks) {
+    const have = new Set(), cnt = {}, aids = {};
+    (tracks || []).forEach(t => { const a = String(t.artist || '').split(',')[0].trim(); if (!a) return; const k = normT(a); (cnt[k] = cnt[k] || { n: 0, name: a }).n++; if (t.aid) aids[k] = t.aid; have.add(normT(t.title) + '|' + k); if (t.dz) have.add('dz' + t.dz); });
+    const seeds = shuf(Object.keys(cnt).map(k => ({ k, name: cnt[k].name, n: cnt[k].n })).sort((x, y) => y.n - x.n).slice(0, 8)).slice(0, 4); if (!seeds.length) return { ok: true, items: [] };
+    const none = () => ({ data: [] });
+    const lists = await Promise.all(seeds.map(async sd => {
+      try {
+        let i = aids[sd.k]; if (!i) { const r = await dzGet('search/artist?q=' + encodeURIComponent(sd.name) + '&limit=1'); i = r.data && r.data[0] && r.data[0].id; } if (!i) return [];
+        const [top, rel] = await Promise.all([dzGet('artist/' + i + '/top?limit=30').catch(none), dzGet('artist/' + i + '/related?limit=3').catch(none)]);
+        let out = (top.data || []).slice(); const more = await Promise.all((rel.data || []).slice(0, 2).map(a => dzGet('artist/' + a.id + '/top?limit=12').catch(none))); more.forEach(x => { out = out.concat(x.data || []); }); return out;
+      } catch { return []; }
+    }));
+    const all = cleanList([].concat(...lists).map(mapDz), '').filter(t => !have.has('dz' + t.dz) && !have.has(normT(t.title) + '|' + normT(String(t.artist).split(',')[0])));
+    return { ok: true, items: shuf(all).slice(0, 60) };
+  }
+  const isPending = t => !!(t && /^(ct:|dz_)/.test(String(t.id || '')));
   // turn a catalog song into a playable one (real YouTube id), keeping its clean title and cover
-  async function resolve(t) {
-    if (!isPending(t)) return t; const m = await match(t); if (!m) return null;
-    return Object.assign({}, t, { id: m.id, dur: m.dur || t.dur, ytTitle: m.title, low: m.score < 6 ? 1 : 0, pending: undefined, thumb: t.thumb || m.thumb });
+  async function resolve(t, skip) {
+    if (!isPending(t)) return t; const m = await match(Object.assign({}, t, skip ? { skip } : {})); if (!m) return null;
+    return Object.assign({}, t, { id: m.id, dur: t.dur || m.dur, low: m.score < 6 ? 1 : 0, pending: undefined, thumb: t.thumb || m.thumb });
   }
-  return { match, catalog, resolve, isPending, ytCands };
+  return { match, catalog, catalogArtists, artist, trackInfo, suggest, resolve, isPending, ytCands, cleanList };
 }
 module.exports = { create, parseResults, scoreCand, normT, BAD_WORDS };

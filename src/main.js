@@ -175,6 +175,7 @@ const LITE_RES = app.isPackaged ? path.join(process.resourcesPath, 'lite') : pat
 const skx = require('./lib/skextras').create({ store, resDir: LITE_RES, shell, execPath: process.execPath, execArgs: app.isPackaged ? [] : [app.getAppPath()],
   startMenuDir: path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'SKExtras'), desktopDir: app.getPath('desktop'),
   defaultRoot: path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'SKExtras', 'apps'),
+  setAutoStart: on => { try { app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath, args: (app.isPackaged ? [] : [app.getAppPath()]).concat(['--lite=ai', '--background']) }); } catch {} },
   icon: id => { try { return 'data:image/png;base64,' + fs.readFileSync(path.join(LITE_RES, 'icons', id + '.png')).toString('base64'); } catch { return ''; } },
   drives: async () => { const r = await servers.run('sksDrives', {}); return (r && r.drives) || []; } });
 const servers = require('./lib/servers').create({ store, dir: app.getPath('userData'), send, roots: { shots: path.join(app.getPath('pictures'), 'SKBox'), downloads: app.getPath('downloads'), desktop: app.getPath('desktop'), documents: app.getPath('documents'), data: app.getPath('userData') }, openPath: p => shell.openPath(p), copy: t => { try { require('electron').clipboard.writeText(t); } catch {} }, desktop: () => app.getPath('desktop'),
@@ -576,7 +577,7 @@ function hideMusic(refocus) {
 const MUSIC = { toggle: 'SKMusic.playPause()', next: 'SKMusic.next()', prev: 'SKMusic.prev()', daily: 'SKMusic.dailyMix()', stop: 'SKMusic.stopRadio()',
   volup: '(function(){var s=SKMusic.state();SKMusic.setVol(Math.min(100,(s.vol==null?80:s.vol)+10))})()', voldown: '(function(){var s=SKMusic.state();SKMusic.setVol(Math.max(0,(s.vol==null?80:s.vol)-10))})()' };
 // SKMusic is its own player now (src/lib/skmusic.js): same account and cloud library as the website, no website window.
-const skmusic = require('./lib/skmusic').create({ BrowserWindow, send: (c, v) => send(c, v), apiKeyOverride: () => store.read('settings', {}).musicApiKey || '' });
+const skmusic = require('./lib/skmusic').create({ siteUrl: () => (store.read('settings', {}) || {}).siteUrl, BrowserWindow, send: (c, v) => send(c, v), apiKeyOverride: () => store.read('settings', {}).musicApiKey || '' });
 ipcMain.on('skmusic:player', (_e, n, d) => { try { skmusic.onPlayerEvent(n, d); } catch {} });
 async function musicSignIn(u) {
   u = u || musicUser; if (!u || u === 'guest') return { ok: false, error: 'Sign in with an SKchat profile first. SKMusic uses your SKchat account.' };

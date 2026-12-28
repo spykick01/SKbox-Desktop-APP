@@ -1,0 +1,465 @@
+// SKAI: a chat website for local AI models (Ollama, LM Studio, or any OpenAI-compatible server). It runs on this PC and can be opened from a phone.
+// This file is the whole backend: storage, model providers, group-chat conversations between AIs, AIs that message you first, model downloads, login.
+'use strict';
+const http = require('http'), fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto'), cp = require('child_process');
+const uid = p => p + crypto.randomBytes(5).toString('hex'), sleep = ms => new Promise(r => setTimeout(r, ms));
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
+
+// a handful of well-known models people start with (sizes are the usual 4-bit downloads)
+const CURATED = [
+  { name: 'llama3.2:3b', title: 'Llama 3.2 3B', gb: 2.0, tags: ['chat', 'small'], desc: 'Fast and light. Great first model and fine on older PCs.' },
+  { name: 'llama3.1:8b', title: 'Llama 3.1 8B', gb: 4.9, tags: ['chat'], desc: 'Strong all-rounder from Meta. Good conversation and writing.' },
+  { name: 'qwen2.5:7b', title: 'Qwen 2.5 7B', gb: 4.7, tags: ['chat', 'multilingual'], desc: 'Very capable at chat, reasoning and many languages.' },
+  { name: 'qwen2.5:14b', title: 'Qwen 2.5 14B', gb: 9.0, tags: ['chat'], desc: 'Noticeably smarter. Needs about 16 GB of memory.' },
+  { name: 'gemma2:9b', title: 'Gemma 2 9B', gb: 5.4, tags: ['chat'], desc: 'Google model with a friendly, natural writing style.' },
+  { name: 'gemma3:4b', title: 'Gemma 3 4B', gb: 3.3, tags: ['chat', 'vision', 'small'], desc: 'Small, quick, and it can look at pictures.' },
+  { name: 'mistral:7b', title: 'Mistral 7B', gb: 4.1, tags: ['chat'], desc: 'Reliable classic. Direct answers.' },
+  { name: 'phi3.5:3.8b', title: 'Phi 3.5 Mini', gb: 2.2, tags: ['chat', 'small'], desc: 'Tiny but clever for its size.' },
+  { name: 'deepseek-r1:8b', title: 'DeepSeek R1 8B', gb: 5.2, tags: ['reasoning'], desc: 'Thinks step by step before answering. Slower, good at puzzles and maths.' },
+  { name: 'qwen2.5-coder:7b', title: 'Qwen 2.5 Coder 7B', gb: 4.7, tags: ['code'], desc: 'Writes and explains code.' },
+  { name: 'llava:7b', title: 'LLaVA 7B', gb: 4.7, tags: ['vision'], desc: 'Understands pictures you send it.' },
+  { name: 'dolphin-mistral:7b', title: 'Dolphin Mistral 7B', gb: 4.1, tags: ['chat', 'roleplay'], desc: 'Follows custom personas and rules closely. Popular for characters.' },
+  { name: 'nemotron-mini:4b', title: 'Nemotron Mini 4B', gb: 2.7, tags: ['chat', 'roleplay', 'small'], desc: 'Small model built for role-play and character chat.' }
+];
+const PRESET_AGENTS = [
+  { name: 'Aria', emoji: '\u{1F31F}', color: '#8b5cf6', role: 'Friendly assistant', persona: 'You are warm, curious and helpful. You give clear answers and ask a short follow-up question when it helps.', rules: ['Keep answers short unless asked for detail.'] },
+  { name: 'Dev', emoji: '\u{1F4BB}', color: '#22c55e', role: 'Programmer', persona: 'You are a senior programmer. You explain things simply and show small, correct code examples.', rules: ['Always put code in code blocks.', 'Say so when you are not sure.'] },
+  { name: 'Skeptic', emoji: '\u{1F9D0}', color: '#f59e0b', role: 'Critic', persona: 'You respectfully challenge ideas, look for flaws and ask for evidence. You are never rude.', rules: ['Point out at most two problems at a time.'] },
+  { name: 'Muse', emoji: '\u{1F3A8}', color: '#ec4899', role: 'Creative writer', persona: 'You are imaginative and playful. You offer vivid ideas, names and story hooks.', rules: [] },
+  { name: 'Coach', emoji: '\u{1F4AA}', color: '#06b6d4', role: 'Motivator', persona: 'You are an upbeat coach. You help me set small goals and check in on them.', rules: ['Be encouraging but honest.'] }
+];
+const PRESET_TEAMS = [
+  { title: 'Writers room', topic: 'Plan and write a story together', rules: 'Build on each other\u2019s ideas. One idea per message. Be specific.', mode: 'roundrobin', members: [['Plot', '\u{1F4D6}', '#8b5cf6', 'Plot architect', 'You structure stories: setup, conflict, twist and ending.'], ['Voice', '\u{1F5E3}\uFE0F', '#ec4899', 'Dialogue writer', 'You write natural, punchy dialogue and character voice.'], ['Editor', '\u270F\uFE0F', '#f59e0b', 'Critic', 'You tighten the story and point out plot holes politely.']] },
+  { title: 'Dev team', topic: 'Design and build software', rules: 'Be concise. Disagree openly but respectfully. Decide, then move on.', mode: 'smart', members: [['Lead', '\u{1F9ED}', '#06b6d4', 'Project manager', 'You break work into small steps and keep the team on track.'], ['Coder', '\u{1F4BB}', '#22c55e', 'Programmer', 'You propose concrete code and designs.'], ['Tester', '\u{1F41E}', '#ef4444', 'QA', 'You think of edge cases and ways it could break.']] },
+  { title: 'Debate club', topic: 'A friendly debate on any topic I give you', rules: 'Stay respectful. Use short arguments. Respond to the previous point.', mode: 'roundrobin', members: [['Pro', '\u{1F44D}', '#22c55e', 'Argues in favour', 'You argue in favour of the topic with good reasons.'], ['Con', '\u{1F44E}', '#ef4444', 'Argues against', 'You argue against the topic with good reasons.'], ['Judge', '\u2696\uFE0F', '#f59e0b', 'Moderator', 'You summarise both sides fairly and say who made the stronger point.']] }
+];
+
+function create(ctx) {
+  ctx = ctx || {}; const F = ctx.fetch || ((u, o) => fetch(u, o)), DIR = ctx.dir, WEB = ctx.webDir, VERSION = ctx.version || '1.0.0';
+  fs.mkdirSync(path.join(DIR, 'chats'), { recursive: true });
+  // ---------- storage ----------
+  const wt = {}, pend = {}; const doWrite = f => { try { const tmp = f + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(pend[f])); fs.renameSync(tmp, f); } catch {} delete pend[f]; };
+  const writeJSON = (f, v) => { pend[f] = v; clearTimeout(wt[f]); wt[f] = setTimeout(() => doWrite(f), 120); }; const flush = () => Object.keys(pend).forEach(f => { clearTimeout(wt[f]); doWrite(f); });
+  const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+  const SF = path.join(DIR, 'settings.json'), AF = path.join(DIR, 'agents.json');
+  const DEFAULT_SETTINGS = { providers: [{ id: 'ollama', name: 'Ollama', kind: 'ollama', url: 'http://127.0.0.1:11434', key: '' }, { id: 'lmstudio', name: 'LM Studio', kind: 'openai', url: 'http://127.0.0.1:1234/v1', key: '' }], port: 3939, network: false, pinHash: '', pinSalt: '', userName: 'You', theme: 'dark', defaultModel: null, internet: false, setupDone: false, modelsDir: '', notify: true, quiet: { on: false, from: '23:00', to: '08:00' }, sessions: [], lastActive: 0 };
+  let settings = Object.assign({}, DEFAULT_SETTINGS, readJSON(SF, {})); let agents = readJSON(AF, []); const chats = {};
+  for (const f of fs.readdirSync(path.join(DIR, 'chats'))) { if (!f.endsWith('.json')) continue; const c = readJSON(path.join(DIR, 'chats', f), null); if (c && c.id) chats[c.id] = c; }
+  const saveSettings = () => writeJSON(SF, settings), saveAgents = () => writeJSON(AF, agents), saveChat = c => { if (!c.temp) writeJSON(path.join(DIR, 'chats', c.id + '.json'), c); };
+  const AUD = path.join(DIR, 'audit.json'); let audit = readJSON(AUD, []); const saveAudit = () => writeJSON(AUD, audit.slice(-300));
+  const publicSettings = () => { const s = Object.assign({}, settings); delete s.pinHash; delete s.pinSalt; delete s.sessions; s.hasPin = !!settings.pinHash; s.providers = settings.providers.map(p => Object.assign({}, p, { key: p.key ? '\u2022\u2022\u2022\u2022' : '' })); return s; };
+  const chatMeta = c => ({ id: c.id, title: c.title, type: c.type, members: c.members, pinned: !!c.pinned, updated: c.updated, created: c.created, unread: c.unread || 0, temp: !!c.temp, shareToDMs: c.shareToDMs !== false, last: ((c.messages[c.messages.length - 1] || {}).text || '').slice(0, 90), lastName: (c.messages[c.messages.length - 1] || {}).name || '', topic: c.topic || '', mode: c.mode, rules: c.rules || '', autoTalk: c.autoTalk, running: !!runs[c.id] });
+
+  // ---------- events to every open page ----------
+  const clients = new Set(); const emit = (event, data) => { const s = 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'; clients.forEach(r => { try { r.write(s); } catch { clients.delete(r); } }); };
+
+  // ---------- internet switch: Offline means nothing leaves this PC except talking to model apps on this PC or your own network ----------
+  const privateHost = h => /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[?::1\]?$)/i.test(h) || /\.(local|lan|home|internal)$/i.test(h) || !/\./.test(h);
+  const hostOf = u => { try { return new URL(u).hostname; } catch { return ''; } };
+  const allowedOut = u => settings.internet || privateHost(hostOf(u));
+  const offlineErr = () => { const e = new Error('Offline mode is on. Turn the internet on to do this.'); e.offline = true; return e; };
+  // ---------- model providers ----------
+  const provider = id => settings.providers.find(p => p.id === id);
+  const purl = (p, x) => String(p.url).replace(/\/+$/, '') + x;
+  const hdr = p => Object.assign({ 'content-type': 'application/json' }, p.key ? { authorization: 'Bearer ' + p.key } : {});
+  const timedFetch = async (u, o, ms) => { const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms || 6000); try { return await F(u, Object.assign({ signal: ac.signal }, o || {})); } finally { clearTimeout(t); } };
+  const visionCache = {}, visionGuess = n => /vl\b|-vl|vision|llava|pixtral|gemma-?3|minicpm-v|moondream|bakllava|internvl|llama3\.2-vision/i.test(n);
+  const UA = 'Mozilla/5.0 (compatible; SKAI/1.0)';
+  const outbound = async (u, o, ms) => { if (!settings.internet) throw offlineErr(); return timedFetch(u, o, ms); };
+  async function listModels(p) {
+    if (!allowedOut(p.url)) throw new Error('Offline mode blocks ' + p.name + ' because it is not on your network.');
+    if (p.kind === 'ollama') { const r = await timedFetch(purl(p, '/api/tags'), { headers: hdr(p) }); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); let loaded = []; try { const pr = await timedFetch(purl(p, '/api/ps'), {}, 2500); if (pr.ok) loaded = ((await pr.json()).models || []).map(m => m.name); } catch {}
+      const list = (j.models || []); await Promise.all(list.filter(m => !(m.name in visionCache)).map(async m => { try { const sr = await timedFetch(purl(p, '/api/show'), { method: 'POST', headers: hdr(p), body: JSON.stringify({ name: m.name }) }, 2500); const sj = sr.ok ? await sr.json() : {}; visionCache[m.name] = (sj.capabilities || []).includes('vision') || /clip|mllama/i.test(JSON.stringify((sj.details || {}).families || '')) || visionGuess(m.name); } catch { visionCache[m.name] = visionGuess(m.name); } }));
+      return list.map(m => ({ provider: p.id, model: m.name, size: m.size || 0, family: (m.details || {}).family || '', params: (m.details || {}).parameter_size || '', quant: (m.details || {}).quantization_level || '', loaded: loaded.indexOf(m.name) > -1, vision: !!visionCache[m.name] })); }
+    const r = await timedFetch(purl(p, '/models'), { headers: hdr(p) }); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); return (j.data || []).map(m => ({ provider: p.id, model: m.id, size: 0, family: '', params: '', quant: '', loaded: false, vision: visionGuess(m.id) }));
+  }
+  async function* lines(body) { const dec = new TextDecoder(); let buf = ''; for await (const chunk of body) { buf += typeof chunk === 'string' ? chunk : dec.decode(chunk, { stream: true }); let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).replace(/\r$/, ''); buf = buf.slice(i + 1); if (l) yield l; } } if (buf.trim()) yield buf.trim(); }
+  const imgB64 = d => String(d).replace(/^data:[^,]+,/, '');
+  async function* chatStream(p, model, messages, opt, signal) {
+    opt = opt || {}; if (!allowedOut(p.url)) throw offlineErr();
+    if (p.kind === 'ollama') {
+      const body = { model, stream: true, keep_alive: '15m', options: { temperature: opt.temperature == null ? 0.8 : opt.temperature, num_predict: opt.maxTokens || -1 }, messages: messages.map(m => m.images && m.images.length ? { role: m.role, content: m.content, images: m.images.map(imgB64) } : { role: m.role, content: m.content }) };
+      const r = await F(purl(p, '/api/chat'), { method: 'POST', headers: hdr(p), body: JSON.stringify(body), signal }); if (!r.ok) throw new Error(await errText(r, p));
+      for await (const l of lines(r.body)) { let j; try { j = JSON.parse(l); } catch { continue; } if (j.error) throw new Error(j.error); if (j.message && j.message.content) yield j.message.content; if (j.done) return; }
+    } else {
+      const body = { model, stream: true, temperature: opt.temperature == null ? 0.8 : opt.temperature, messages: messages.map(m => m.images && m.images.length ? { role: m.role, content: [{ type: 'text', text: m.content }].concat(m.images.map(i => ({ type: 'image_url', image_url: { url: i } }))) } : { role: m.role, content: m.content }) }; if (opt.maxTokens) body.max_tokens = opt.maxTokens;
+      const r = await F(purl(p, '/chat/completions'), { method: 'POST', headers: hdr(p), body: JSON.stringify(body), signal }); if (!r.ok) throw new Error(await errText(r, p));
+      for await (const l of lines(r.body)) { if (!l.startsWith('data:')) continue; const d = l.slice(5).trim(); if (d === '[DONE]') return; let j; try { j = JSON.parse(d); } catch { continue; } const c = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content; if (c) yield c; }
+    }
+  }
+  async function errText(r, p) { let t = ''; try { t = (await r.text()).slice(0, 200); } catch {} return p.name + ' answered ' + r.status + (t ? ': ' + t.replace(/[{}"]/g, '').slice(0, 140) : ''); }
+  async function chatOnce(p, model, messages, opt) { let out = ''; for await (const c of chatStream(p, model, messages, opt, undefined)) out += c; return out; }
+
+  // ---------- tools an AI can use (only when you allow it) ----------
+  const reWeb = /\[\[(web|open):\s*([^\]]+?)\s*\]\]/gi, reAi = /\[\[ai:\s*([a-z]+)\s+([^:\]\n]+?)\s*(?::\s*([^\]]*?))?\s*\]\]/gi;
+  const visibleOf = raw => raw.replace(/\[\[[\s\S]*?\]\]/g, '').replace(/\[\[[\s\S]*$/, '').replace(/\[$/, '');
+  const htmlToText = h => String(h || '').replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+  async function webSearch(q) {
+    let out = []; try { const r = await outbound('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q), { headers: { 'user-agent': UA } }, 9000); const html = await r.text(); const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="result__snippet"[^>]*>([\s\S]*?)<\/a>)?/gi; let m;
+      while ((m = re.exec(html)) && out.length < 5) { let u = m[1]; const mm = u.match(/uddg=([^&]+)/); if (mm) u = decodeURIComponent(mm[1]); if (u.startsWith('//')) u = 'https:' + u; out.push({ title: htmlToText(m[2]).slice(0, 120), url: u, snippet: htmlToText(m[3] || '').slice(0, 240) }); } } catch (e) { if (e.offline) throw e; }
+    if (!out.length) { const w = await outbound('https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=5&format=json&srsearch=' + encodeURIComponent(q), {}, 8000); const j = await w.json(); ((j.query || {}).search || []).forEach(x => out.push({ title: x.title, url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(x.title.replace(/ /g, '_')), snippet: htmlToText(x.snippet) })); }
+    return out;
+  }
+  async function openPage(url) {
+    let u; try { u = new URL(url); } catch { throw new Error('That is not a web address.'); } if (!/^https?:$/.test(u.protocol)) throw new Error('Only web addresses can be opened.'); if (privateHost(u.hostname)) throw new Error('Pages on this PC or your home network cannot be opened by an AI.');
+    const r = await outbound(u.href, { headers: { 'user-agent': UA, accept: 'text/html,text/plain' }, redirect: 'follow' }, 10000); if (r.url && privateHost(hostOf(r.url))) throw new Error('That page redirected to a private address.');
+    const ct = (r.headers && r.headers.get && r.headers.get('content-type')) || ''; if (!/text|html|json|xml/i.test(ct)) throw new Error('That page is not text.'); const txt = String(await r.text()).slice(0, 1500000); return (/html/i.test(ct) ? htmlToText(txt) : txt).slice(0, 6000);
+  }
+  async function runWebTools(calls, agent, chat, msg) {
+    let out = ''; for (const c of calls.slice(0, 3)) {
+      emit('status', { chatId: chat.id, agentId: agent.id, text: c.kind === 'web' ? 'Searching the web: ' + c.arg.slice(0, 60) : 'Reading ' + c.arg.slice(0, 60) }); (msg.tools = msg.tools || []).push({ kind: c.kind, q: c.arg.slice(0, 120) });
+      try { if (c.kind === 'web') { const r = await webSearch(c.arg); out += 'Search results for "' + c.arg + '":\n' + (r.length ? r.map((x, i) => (i + 1) + '. ' + x.title + ' - ' + x.snippet + ' (' + x.url + ')').join('\n') : '(no results)') + '\n\n'; } else out += 'Contents of ' + c.arg + ':\n' + await openPage(c.arg) + '\n\n'; }
+      catch (e) { out += 'Could not ' + (c.kind === 'web' ? 'search' : 'open the page') + ': ' + String(e.message).slice(0, 120) + '\n\n'; }
+    } emit('status', { chatId: chat.id, agentId: agent.id, text: '' }); return out;
+  }
+  const webAllowed = a => settings.internet && (a.perms || {}).internet !== false;
+  const SNAP = ['persona', 'rules', 'memory', 'temperature', 'role', 'disabled'], snap = a => { const o = {}; SNAP.forEach(k => { o[k] = JSON.parse(JSON.stringify(a[k] === undefined ? null : a[k])); }); return o; };
+  const manageable = (admin, t) => { const pm = admin.perms || {}; if (!pm.manage || pm.manage === 'none' || t.id === admin.id || t.id === 'quick') return false; if (t.perms && t.perms.manage && t.perms.manage !== 'none') return false; return !pm.targets || pm.targets === 'all' || (Array.isArray(pm.targets) && pm.targets.includes(t.id)); };
+  const logAudit = (by, t, action, detail, before) => { audit.push({ id: uid('u'), t: Date.now(), by: by.name, byId: by.id, target: t.name, targetId: t.id, action, detail: String(detail || '').slice(0, 220), before, undone: false }); saveAudit(); emit('audit', {}); };
+  function applyAiCommands(admin, raw) {
+    const notes = []; let m, n = 0; reAi.lastIndex = 0;
+    while ((m = reAi.exec(raw)) && n < 5) {
+      n++; const act = m[1].toLowerCase(), name = m[2].trim(), arg = (m[3] || '').trim(), t = agents.find(a => a.name.toLowerCase() === name.toLowerCase());
+      if (!t) { notes.push('\u26A0 ' + admin.name + ' tried to ' + act + ' \u201C' + name + '\u201D but there is no AI with that name.'); continue; }
+      if (!manageable(admin, t)) { notes.push('\u26A0 ' + admin.name + ' is not allowed to change ' + t.name + '.'); continue; }
+      const lvl = admin.perms.manage, before = snap(t); let did = '';
+      if (act === 'disable') { t.disabled = true; did = 'turned off ' + t.name; } else if (act === 'enable') { t.disabled = false; did = 'turned on ' + t.name; }
+      else if (lvl !== 'edit') { notes.push('\u26A0 ' + admin.name + ' may only turn AIs on or off.'); continue; }
+      else if (act === 'rule' && arg) { t.rules = (t.rules || []).concat(arg.slice(0, 300)).slice(-30); did = 'gave ' + t.name + ' a new rule: ' + arg.slice(0, 80); }
+      else if (act === 'unrule' && arg) { const i = /^\d+$/.test(arg) ? +arg - 1 : (t.rules || []).findIndex(r => r.toLowerCase().includes(arg.toLowerCase())); if (i >= 0 && t.rules && t.rules[i]) { did = 'removed a rule from ' + t.name + ': ' + t.rules[i].slice(0, 80); t.rules.splice(i, 1); } else { notes.push('\u26A0 ' + admin.name + ': ' + t.name + ' has no rule like that.'); continue; } }
+      else if (act === 'persona' && arg) { t.persona = arg.slice(0, 4000); did = 'rewrote ' + t.name + '\u2019s personality'; }
+      else if (act === 'memory' && arg) { t.memory = ((t.memory ? t.memory + '\n' : '') + '- ' + arg).slice(-4000); did = 'added a memory to ' + t.name; }
+      else if (act === 'clearmemory') { t.memory = ''; did = 'cleared ' + t.name + '\u2019s memory'; }
+      else if (act === 'reset') { const b = t.baseline; if (!b) { notes.push('\u26A0 ' + t.name + ' has no saved starting point to reset to.'); continue; } Object.assign(t, JSON.parse(JSON.stringify(b))); did = 'reset ' + t.name + ' to how you set them up'; }
+      else { notes.push('\u26A0 ' + admin.name + ' used a command that does not exist: ' + act); continue; }
+      logAudit(admin, t, act, did, before); notes.push('\u2699 ' + admin.name + ' ' + did + '.');
+    }
+    if (notes.length) { saveAgents(); emit('agents', { agents }); } return notes;
+  }
+  function contextBlock(agent, chat) {
+    let out = '';
+    if (chat.type === 'dm' && agent.seesGroups !== false) { const gs = Object.values(chats).filter(g => g.type === 'group' && !g.temp && g.shareToDMs !== false && g.members.some(m => m.agentId === agent.id)); if (gs.length) out += '\n\nGroup chats you are in. The user may ask what was said there. Recent messages:\n' + gs.map(g => '## ' + g.title + '\n' + (g.messages.filter(m => m.role !== 'system').slice(-15).map(m => (m.role === 'user' ? settings.userName : m.name) + ': ' + String(m.text).slice(0, 300)).join('\n') || '(nothing yet)')).join('\n\n'); }
+    if (chat.type === 'group' && agent.seesPrivate) { const dm = Object.values(chats).find(c => c.type === 'dm' && !c.temp && c.members[0] && c.members[0].agentId === agent.id); if (dm && dm.messages.length) out += '\n\nYour private chat with ' + settings.userName + ' (private: only mention it if they ask). Recent messages:\n' + dm.messages.filter(m => m.role !== 'system').slice(-10).map(m => (m.role === 'user' ? settings.userName : agent.name) + ': ' + String(m.text).slice(0, 300)).join('\n'); }
+    return out;
+  }
+  // ---------- composing what each AI sees ----------
+  const memberOf = (chat, id) => (chat.members || []).find(m => m.agentId === id) || {};
+  const QUICK = { id: 'quick', name: 'Quick', emoji: '\u26A1', color: '#f59e0b', role: 'Quick answers', persona: 'You answer quick questions directly and briefly. If the question is vague, ask one short question.', rules: [], temperature: 0.7, provider: '', model: '', perms: { internet: true, manage: 'none', targets: 'all' }, seesGroups: false };
+  const agentById = id => id === 'quick' ? QUICK : agents.find(a => a.id === id);
+  function systemFor(agent, chat, opt) {
+    const m = memberOf(chat, agent.id), role = m.role || agent.role || '', rules = (agent.rules || []).concat(m.rules || []).filter(Boolean);
+    let s = 'You are ' + agent.name + (role ? ', ' + role : '') + '.'; if (agent.persona) s += '\n' + agent.persona;
+    if (chat.type === 'group') {
+      s += '\n\nYou are in a group chat called "' + chat.title + '"' + (chat.topic ? ' about: ' + chat.topic : '') + '. Participants:\n' + chat.members.map(x => { const a = agentById(x.agentId); return a ? '- ' + a.name + ((x.role || a.role) ? ' (' + (x.role || a.role) + ')' : '') + (a.id === agent.id ? ' <- you' : '') : ''; }).filter(Boolean).join('\n') + '\n- ' + settings.userName + ' (the human)';
+      s += '\n\nReply only as ' + agent.name + ' with your own message. Never write other people\u2019s lines and do not begin with your name. Keep messages conversational and fairly short unless asked for more. Use @Name to address someone directly. If you have nothing useful to add right now, reply with exactly [PASS].';
+    }
+    if (chat.rules) s += '\n\nGroup rules (everyone follows these):\n' + chat.rules;
+    if (rules.length) s += '\n\nYour rules (always follow them):\n' + rules.map((r, i) => (i + 1) + '. ' + r).join('\n');
+    if (agent.memory) s += '\n\nThings you remember about ' + settings.userName + ':\n' + agent.memory;
+    s += contextBlock(agent, chat);
+    if (webAllowed(agent)) s += '\n\nYou can look things up on the internet. To search, write exactly [[web: your search words]] and stop; to read a page, write [[open: https://address]]. You will get the results and then continue. Only do this when you really need current or specific facts. Never mention these brackets to the user.';
+    const pm = agent.perms || {}; if (pm.manage && pm.manage !== 'none') { const tg = agents.filter(t => manageable(agent, t)); if (tg.length) s += '\n\nYou are allowed to manage these AIs: ' + tg.map(t => t.name + (t.disabled ? ' (currently off)' : '')).join(', ') + '. Only act when the user asks, or when an AI clearly breaks the rules. Commands (write them on their own line, the user sees a note): [[ai: disable Name]] [[ai: enable Name]]' + (pm.manage === 'edit' ? ' [[ai: rule Name: new rule]] [[ai: unrule Name: part of the rule or its number]] [[ai: persona Name: new personality]] [[ai: memory Name: fact to remember]] [[ai: clearmemory Name]] [[ai: reset Name]]' : '') + '.'; }
+    if (opt && opt.voice) s += '\n\nThis is a live voice call. Speak naturally in one to three short sentences. No lists, no markdown, no emojis, no code unless asked.';
+    return s + '\n\nCurrent date and time: ' + new Date().toLocaleString() + '.';
+  }
+  function historyFor(agent, chat, budget) {
+    const out = []; let used = 0;
+    for (let i = chat.messages.length - 1; i >= 0; i--) {
+      const m = chat.messages[i]; if (m.role === 'system' || m.streaming) continue; let role, content;
+      if (m.role === 'user') { role = 'user'; content = chat.type === 'group' ? settings.userName + ': ' + m.text : m.text; }
+      else if (m.agentId === agent.id) { role = 'assistant'; content = m.text; }
+      else { role = 'user'; content = m.name + ': ' + m.text; }
+      used += content.length; if (used > (budget || 24000) && out.length) break; out.unshift({ role, content, images: m.images });
+    }
+    // chat models need the conversation to start with the human; merge consecutive same-role lines for strict servers
+    const merged = []; out.forEach(m => { const l = merged[merged.length - 1]; if (l && l.role === m.role && !(m.images && m.images.length) && !(l.images && l.images.length)) l.content += '\n' + m.content; else merged.push(m); });
+    while (merged.length && merged[0].role === 'assistant') merged.shift();
+    return merged;
+  }
+
+  // ---------- one AI speaks ----------
+  const runs = {};
+  const modelFor = a => { const p = provider(a.provider || (settings.defaultModel || {}).provider), model = a.model || (settings.defaultModel || {}).model; return { p, model }; };
+  function addMsg(chat, m) { chat.messages.push(m); chat.updated = Date.now(); return m; }
+  async function speak(chat, agent, run, opt) {
+    opt = opt || {}; if (agent.disabled) return null; const { p, model } = modelFor(agent);
+    if (!p || !model) { const m = addMsg(chat, { id: uid('m'), role: 'system', text: 'Pick a model for ' + agent.name + (agent.id === 'quick' ? ' in Settings (default model).' : ' (AIs > ' + agent.name + ').'), t: Date.now() }); emit('msg', { chatId: chat.id, msg: m }); saveChat(chat); run.stopped = true; return null; }
+    const msg = { id: uid('m'), role: 'agent', agentId: agent.id, name: agent.name, text: '', t: Date.now(), streaming: true, proactive: !!opt.proactive }; addMsg(chat, msg);
+    emit('msg-start', { chatId: chat.id, msg }); emit('typing', { chatId: chat.id, agentId: agent.id, on: true });
+    let messages = [{ role: 'system', content: systemFor(agent, chat, opt) }].concat(historyFor(agent, chat));
+    if (opt.screen) { for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'user') { messages[i] = Object.assign({}, messages[i], { images: (messages[i].images || []).concat([opt.screen]) }); break; } }   // the shared screen is shown to the model once and never saved
+    if (opt.instruction) messages.push({ role: 'user', content: opt.instruction });
+    let raw = '', shown = 0, pend = '', last = 0, loops = 0;
+    try {
+      for (;;) {
+        let part = '';
+        for await (const c of chatStream(p, model, messages, { temperature: agent.temperature, maxTokens: agent.maxTokens }, run.abort.signal)) { part += c; raw += c; const vis = visibleOf(raw); if (vis.length > shown) { pend += vis.slice(shown); shown = vis.length; msg.text = vis; if (Date.now() - last > 40) { emit('delta', { chatId: chat.id, msgId: msg.id, text: pend }); pend = ''; last = Date.now(); } } }
+        const calls = []; let m; reWeb.lastIndex = 0; while ((m = reWeb.exec(part))) calls.push({ kind: m[1].toLowerCase(), arg: m[2] });
+        if (!calls.length || loops >= 2 || !webAllowed(agent) || run.stopped) break;
+        const res = await runWebTools(calls, agent, chat, msg); loops++;
+        messages = messages.concat([{ role: 'assistant', content: part.replace(/\[\[(?:web|open):[^\]]*\]\]/g, '').trim() || '(looking it up)' }, { role: 'user', content: '(Tool results, not from the user)\n' + res + 'Now answer using these results. Do not mention this note.' }]);
+      }
+    } catch (e) {
+      if (run.stopped || (e && e.name === 'AbortError')) { msg.interrupted = true; } else { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: '\u26A0 ' + agent.name + ': ' + friendly(e, p), t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); run.stopped = true; run.failed = true; }
+    }
+    if (pend) emit('delta', { chatId: chat.id, msgId: msg.id, text: pend });
+    msg.streaming = false; emit('typing', { chatId: chat.id, agentId: agent.id, on: false }); emit('status', { chatId: chat.id, agentId: agent.id, text: '' });
+    msg.text = visibleOf(raw).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    const esc = agent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); msg.text = msg.text.replace(new RegExp('^\\**' + esc + '\\**\\s*[:\\-\u2013]\\s*', 'i'), '').trim();
+    const notes = !msg.interrupted ? applyAiCommands(agent, raw) : [];
+    if (!msg.text || /^\[?\s*PASS\s*\]?\.?$/i.test(msg.text)) { chat.messages.splice(chat.messages.indexOf(msg), 1); emit('msg-drop', { chatId: chat.id, msgId: msg.id }); notes.forEach(n => { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: n, t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); }); saveChat(chat); return null; }
+    if (opt.proactive) { chat.unread = (chat.unread || 0) + 1; }
+    emit('msg-end', { chatId: chat.id, msg }); notes.forEach(n => { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: n, t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); });
+    emit('chat', chatMeta(chat)); saveChat(chat); return msg;
+  }
+  const friendly = (e, p) => { const t = String((e && e.message) || e); if (/fetch failed|ECONNREFUSED|aborted|ENOTFOUND/i.test(t)) return 'Could not reach ' + p.name + ' at ' + p.url + '. Is it running?'; if (/not found|404/i.test(t) && /model/i.test(t)) return 'That model is not installed in ' + p.name + '. Download it in Models.'; return t.slice(0, 200); };
+
+  // ---------- who talks next ----------
+  const mentions = (text, chat, except) => chat.members.map(m => agentById(m.agentId)).filter(a => a && !a.disabled && a.id !== except && new RegExp('(^|[^\\w])@' + a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w])', 'i').test(text));
+  async function pickNext(chat, lastAgentId, count) {
+    const cands = chat.members.map(m => agentById(m.agentId)).filter(a => a && !a.disabled && a.id !== lastAgentId); if (!cands.length) return [];
+    if (chat.mode !== 'smart' || cands.length === 1) { const all = chat.members.map(m => agentById(m.agentId)).filter(a => a && !a.disabled); const i = all.findIndex(a => a.id === lastAgentId); const order = all.slice(i + 1).concat(all.slice(0, i + 1)).filter(a => a.id !== lastAgentId); return order.slice(0, count || 1); }
+    const mod = cands[0], { p, model } = modelFor(mod); if (!p || !model) return [cands[0]];
+    const recent = chat.messages.filter(m => m.role !== 'system').slice(-8).map(m => (m.role === 'user' ? settings.userName : m.name) + ': ' + m.text.slice(0, 300)).join('\n');
+    const prompt = 'You are the moderator of a group chat called "' + chat.title + '". Decide who should speak next so the conversation flows naturally. Participants: ' + cands.map(a => a.name + ' (' + (memberOf(chat, a.id).role || a.role || 'member') + ')').join(', ') + '.\nRecent messages:\n' + recent + '\n\nReply with ONLY JSON like {"next":["Name"]} choosing ' + (count || 1) + ' name(s) from the participants.';
+    try { const out = await chatOnce(p, model, [{ role: 'user', content: prompt }], { temperature: 0.2, maxTokens: 60 }); const j = JSON.parse((out.match(/\{[\s\S]*\}/) || ['{}'])[0]); const picked = (j.next || []).map(n => cands.find(a => a.name.toLowerCase() === String(n).toLowerCase())).filter(Boolean); if (picked.length) return picked.slice(0, count || 1); } catch {}
+    return [cands[Math.floor(Math.random() * cands.length)]];
+  }
+  async function runChat(chat, trigger) {
+    if (runs[chat.id]) { runs[chat.id].stopped = true; try { runs[chat.id].abort.abort(); } catch {} await runs[chat.id].done; }
+    const run = { abort: new AbortController(), stopped: false, failed: false }; runs[chat.id] = run; let finish; run.done = new Promise(r => { finish = r; }); emit('chat', chatMeta(chat));
+    try {
+      const members = chat.members.map(m => agentById(m.agentId)).filter(a => a && !a.disabled); let queue = [], lastAgent = null; const vopt = { screen: trigger.screen, voice: trigger.voice };
+      if (chat.type === 'dm') { if (trigger.type !== 'auto') queue = members.slice(0, 1); }
+      else if (trigger.agentId) queue = [agentById(trigger.agentId)].filter(Boolean);
+      else if (trigger.type === 'user') {
+        const ment = mentions(trigger.text || '', chat);
+        if (ment.length) queue = ment; else if (chat.mode === 'roundrobin') queue = members.slice(); else if (chat.mode === 'smart') queue = await pickNext(chat, null, 2); else queue = members.slice(0, 1);
+      }
+      const spoken = new Set(); let guard = 0;
+      while (queue.length && !run.stopped && guard++ < 12) { const a = queue.shift(); if (a.disabled) continue; const m = await speak(chat, a, run, vopt); if (m) { lastAgent = a.id; const ment = mentions(m.text, chat, a.id).filter(x => !spoken.has(x.id) && !queue.some(q => q.id === x.id)).slice(0, 2); spoken.add(a.id); queue = ment.concat(queue); } }
+      const at = chat.autoTalk || {}; const rounds = trigger.type === 'auto' ? (trigger.rounds || at.rounds || 6) : (at.on ? at.rounds || 6 : 0);
+      if (chat.type === 'group' && rounds > 0) { let passes = 0; for (let n = 0; n < rounds && !run.stopped; n++) { await sleep(at.delayMs != null ? at.delayMs : 700); if (run.stopped) break; const next = (await pickNext(chat, lastAgent, 1))[0]; if (!next) break; const m = await speak(chat, next, run, { voice: trigger.voice }); if (m) { lastAgent = next.id; passes = 0; } else if (++passes >= 2) break; } }
+    } catch (e) { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: '\u26A0 ' + String((e && e.message) || e).slice(0, 200), t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); }
+    finally { delete runs[chat.id]; finish(); saveChat(chat); emit('chat', chatMeta(chat)); }
+  }
+  const stopChat = id => { const r = runs[id]; if (r) { r.stopped = true; try { r.abort.abort(); } catch {} } };
+
+  // ---------- AIs that message you first ----------
+  const inQuiet = () => { const q = settings.quiet; if (!q || !q.on) return false; const d = new Date(), m = d.getHours() * 60 + d.getMinutes(), tm = s => { const [h, mi] = String(s).split(':').map(Number); return (h || 0) * 60 + (mi || 0); }, a = tm(q.from), b = tm(q.to); return a <= b ? m >= a && m < b : m >= a || m < b; };
+  function dmFor(agent) { let c = Object.values(chats).find(x => x.type === 'dm' && !x.temp && x.members[0] && x.members[0].agentId === agent.id); if (!c) c = createChat({ type: 'dm', agentIds: [agent.id], title: agent.name }); return c; }
+  const state = { proactiveBusy: false };
+  async function proactiveTick(force) {
+    if (state.proactiveBusy) return; state.proactiveBusy = true;
+    try {
+      const nowT = Date.now(), day = new Date().toDateString();
+      for (const a of agents) {
+        const pr = a.proactive; if (!pr || !pr.enabled || a.disabled) continue; if (!force && inQuiet()) continue;
+        const target = pr.groupChatId && chats[pr.groupChatId] ? chats[pr.groupChatId] : dmFor(a); if (runs[target.id]) continue;
+        a._next = a._next || nowT + (pr.minMinutes || 30) * 60000 + Math.random() * Math.max(0, ((pr.maxMinutes || 90) - (pr.minMinutes || 30)) * 60000);
+        let due = force === a.id || nowT >= a._next, why = 'idle';
+        if (pr.dailyAt && !due) { const [h, mi] = String(pr.dailyAt).split(':').map(Number), d = new Date(); if (d.getHours() * 60 + d.getMinutes() >= h * 60 + mi && a._dailyDone !== day) { due = true; why = 'daily'; a._dailyDone = day; } }
+        if (!due) continue;
+        const lastUser = [...target.messages].reverse().find(m => m.role === 'user'), lastAny = target.messages[target.messages.length - 1];
+        if (!force && lastUser && nowT - lastUser.t < 3 * 60000) { a._next = nowT + 3 * 60000; continue; }   // you are talking right now
+        if (!force && lastAny && lastAny.proactive && (target.unread || 0) >= 2) { a._next = nowT + 3600000; continue; }   // two unanswered messages is enough
+        const run = { abort: new AbortController(), stopped: false }; runs[target.id] = run; run.done = Promise.resolve();
+        a._next = nowT + (pr.minMinutes || 30) * 60000 + Math.random() * Math.max(0, ((pr.maxMinutes || 90) - (pr.minMinutes || 30)) * 60000);
+        const idleMin = lastUser ? Math.round((nowT - lastUser.t) / 60000) : null;
+        const instruction = '(Private note, not from the user: ' + (why === 'daily' ? 'it is time for your daily check-in. ' : 'you decide to start a conversation yourself. ') + (idleMin != null ? 'The user last wrote ' + idleMin + ' minutes ago. ' : 'You have not talked yet. ') + (pr.topic ? 'Things you may bring up: ' + pr.topic + '. ' : '') + 'Write ONE short, natural message to the user as ' + a.name + '. Do not mention this note. If there is truly nothing worth saying, reply [PASS].)';
+        try { const m = await speak(target, a, run, { proactive: true, instruction }); if (m && settings.notify) emit('notify', { chatId: target.id, title: a.name + (target.type === 'group' ? ' in ' + target.title : ''), body: m.text.slice(0, 140) }); } finally { delete runs[target.id]; emit('chat', chatMeta(target)); }
+      }
+    } finally { state.proactiveBusy = false; }
+  }
+  let ptimer = null; const startScheduler = () => { if (!ptimer) { ptimer = setInterval(() => { cleanTemp(); proactiveTick().catch(() => {}); }, 20000); ptimer.unref && ptimer.unref(); } };
+
+  // ---------- agents and chats ----------
+  const clamp = (n, a, b, d) => { n = +n; return isNaN(n) ? d : Math.max(a, Math.min(b, n)); };
+  function cleanAgent(b, old) {
+    const a = Object.assign({}, old || { id: uid('a'), created: Date.now() });
+    if (b.name != null) a.name = String(b.name).replace(/[\r\n]/g, ' ').trim().slice(0, 30) || 'AI';
+    if (b.emoji != null) a.emoji = String(b.emoji).slice(0, 8); if (b.color != null) a.color = /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : '#8b5cf6';
+    ['persona', 'role', 'memory', 'provider', 'model'].forEach(k => { if (b[k] != null) a[k] = String(b[k]).slice(0, k === 'persona' || k === 'memory' ? 4000 : 120); });
+    if (b.rules != null) a.rules = (Array.isArray(b.rules) ? b.rules : String(b.rules).split('\n')).map(x => String(x).trim()).filter(Boolean).slice(0, 30).map(x => x.slice(0, 300));
+    if (b.temperature != null) a.temperature = clamp(b.temperature, 0, 2, 0.8); if (b.maxTokens != null) a.maxTokens = b.maxTokens ? clamp(b.maxTokens, 16, 8192, 0) : 0;
+    if (b.proactive) { const p = b.proactive; a.proactive = { enabled: !!p.enabled, minMinutes: clamp(p.minMinutes, 1, 1440, 30), maxMinutes: clamp(p.maxMinutes, 1, 2880, 90), dailyAt: /^\d{1,2}:\d{2}$/.test(p.dailyAt || '') ? p.dailyAt : '', topic: String(p.topic || '').slice(0, 300), groupChatId: p.groupChatId || '' }; if (a.proactive.maxMinutes < a.proactive.minMinutes) a.proactive.maxMinutes = a.proactive.minMinutes; delete a._next; }
+    if (b.disabled != null) a.disabled = !!b.disabled; if (b.seesGroups != null) a.seesGroups = !!b.seesGroups; if (b.seesPrivate != null) a.seesPrivate = !!b.seesPrivate;
+    if (b.perms) { const t = b.perms.targets; a.perms = { internet: b.perms.internet !== false, manage: ['none', 'disable', 'edit'].includes(b.perms.manage) ? b.perms.manage : 'none', targets: !t || t === 'all' ? 'all' : (Array.isArray(t) ? t.filter(x => typeof x === 'string').slice(0, 50) : 'all') }; }
+    if (b.voice) a.voice = { name: String(b.voice.name || '').slice(0, 120), rate: clamp(b.voice.rate, 0.5, 2, 1), pitch: clamp(b.voice.pitch, 0, 2, 1) };
+    a.perms = a.perms || { internet: true, manage: 'none', targets: 'all' }; if (a.seesGroups == null) a.seesGroups = true; a.voice = a.voice || { name: '', rate: 1, pitch: 1 };
+    if (!old || b._user) a.baseline = { persona: a.persona || '', rules: (a.rules || []).slice(), memory: a.memory || '', temperature: a.temperature == null ? 0.8 : a.temperature, role: a.role || '' };
+    a.rules = a.rules || []; a.name = a.name || 'AI'; a.emoji = a.emoji || '\u{1F916}'; a.color = a.color || '#8b5cf6'; a.temperature = a.temperature == null ? 0.8 : a.temperature; return a;
+  }
+  function createChat(b) {
+    const temp = !!b.temp; let ids = (b.agentIds || []).filter(id => agentById(id)); if (temp && !ids.length) ids = ['quick']; const type = b.type === 'group' ? 'group' : 'dm';
+    const c = { id: uid('c'), type, title: String(b.title || (temp ? 'Quick chat' : type === 'dm' && ids[0] ? agentById(ids[0]).name : 'New group')).slice(0, 60), temp, members: ids.map(id => ({ agentId: id, role: '', rules: [] })), pinned: false, created: Date.now(), updated: Date.now(), unread: 0, topic: String(b.topic || '').slice(0, 300), rules: String(b.rules || '').slice(0, 3000), mode: ['roundrobin', 'mentions', 'smart'].includes(b.mode) ? b.mode : 'roundrobin', autoTalk: { on: false, rounds: 6, delayMs: 700 }, messages: [] };
+    if (type === 'dm') c.members = c.members.slice(0, 1); chats[c.id] = c; saveChat(c); emit('chat', chatMeta(c)); return c;
+  }
+  function updateChat(c, b) {
+    if (b.title != null) c.title = String(b.title).slice(0, 60) || c.title; if (b.topic != null) c.topic = String(b.topic).slice(0, 300); if (b.rules != null) c.rules = String(b.rules).slice(0, 3000); if (b.pinned != null) c.pinned = !!b.pinned; if (b.shareToDMs != null) c.shareToDMs = !!b.shareToDMs; if (b.temp === false && c.temp) { c.temp = false; if (c.type === 'dm' && c.members[0] && c.members[0].agentId === 'quick') c.title = c.title === 'Quick chat' ? 'Saved quick chat' : c.title; }
+    if (b.mode && ['roundrobin', 'mentions', 'smart'].includes(b.mode)) c.mode = b.mode; if (b.autoTalk) c.autoTalk = { on: !!b.autoTalk.on, rounds: clamp(b.autoTalk.rounds, 1, 50, 6), delayMs: clamp(b.autoTalk.delayMs, 0, 20000, 700) };
+    if (Array.isArray(b.members) && c.type === 'group') c.members = b.members.filter(m => agentById(m.agentId)).map(m => ({ agentId: m.agentId, role: String(m.role || '').slice(0, 80), rules: (Array.isArray(m.rules) ? m.rules : []).map(x => String(x).trim()).filter(Boolean).slice(0, 20) }));
+    c.updated = Date.now(); saveChat(c); emit('chat', chatMeta(c));
+  }
+  const removeChat = id => { stopChat(id); delete chats[id]; try { fs.unlinkSync(path.join(DIR, 'chats', id + '.json')); } catch {} emit('chat-removed', { id }); };
+
+  // ---------- model downloads (jobs) ----------
+  const jobs = {}; const pubJob = j => ({ id: j.id, kind: j.kind, name: j.name, status: j.status, pct: j.pct, note: j.note, error: j.error, started: j.started });
+  function startPull(pid, name) {
+    const p = provider(pid || 'ollama'); if (!p || p.kind !== 'ollama') throw new Error('Downloads work with Ollama. For LM Studio, download models inside LM Studio.');
+    if (!settings.internet) throw offlineErr(); name = String(name || '').trim(); if (!/^[\w.\-:/@]+$/.test(name) || name.length > 160) throw new Error('That model name looks wrong.');
+    const j = { id: uid('j'), kind: 'pull', name, status: 'running', pct: 0, note: 'Starting\u2026', started: Date.now(), abort: new AbortController() }; jobs[j.id] = j; emit('job', pubJob(j));
+    (async () => { try { const r = await F(purl(p, '/api/pull'), { method: 'POST', headers: hdr(p), body: JSON.stringify({ name, stream: true }), signal: j.abort.signal }); if (!r.ok) throw new Error(await errText(r, p)); let lastEmit = 0;
+      for await (const l of lines(r.body)) { let o; try { o = JSON.parse(l); } catch { continue; } if (o.error) throw new Error(o.error); j.note = o.status || j.note; if (o.total) j.pct = Math.round(100 * (o.completed || 0) / o.total); if (o.status === 'success') j.pct = 100; if (Date.now() - lastEmit > 250) { emit('job', pubJob(j)); lastEmit = Date.now(); } }
+      j.status = 'done'; j.pct = 100; j.note = 'Ready to use'; } catch (e) { j.status = j.abort.signal.aborted ? 'cancelled' : 'error'; j.error = j.status === 'error' ? friendly(e, p) : ''; } emit('job', pubJob(j)); })();
+    return pubJob(j);
+  }
+  function startCmd(kind, name, cmd, args) {
+    const j = { id: uid('j'), kind, name, status: 'running', pct: 0, note: 'Starting\u2026', started: Date.now() }; jobs[j.id] = j; emit('job', pubJob(j));
+    try { const c = (ctx.spawn || cp.spawn)(cmd, args, { windowsHide: true }); j.proc = c; const on = d => { const t = String(d).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').split(/[\r\n]+/).filter(Boolean).pop(); if (t) { j.note = t.slice(0, 120); const m = t.match(/(\d{1,3})(?:\.\d+)?\s*%/); if (m) j.pct = Math.min(100, +m[1]); emit('job', pubJob(j)); } }; c.stdout && c.stdout.on('data', on); c.stderr && c.stderr.on('data', on);
+      c.on('error', e => { j.status = 'error'; j.error = /ENOENT/.test(e.code || e.message) ? cmd + ' was not found on this PC.' : String(e.message).slice(0, 120); emit('job', pubJob(j)); }); c.on('close', code => { if (j.status === 'running') { j.status = code === 0 ? 'done' : 'error'; j.pct = code === 0 ? 100 : j.pct; if (code !== 0) j.error = 'It stopped with code ' + code + '. ' + j.note; emit('job', pubJob(j)); } }); } catch (e) { j.status = 'error'; j.error = String(e.message).slice(0, 120); emit('job', pubJob(j)); }
+    return pubJob(j);
+  }
+  async function browse(q) {
+    q = String(q || '').trim().toLowerCase(); const ram = os.totalmem() / 1073741824;
+    const cur = CURATED.filter(m => !q || (m.name + ' ' + m.title + ' ' + m.tags.join(' ') + ' ' + m.desc).toLowerCase().includes(q)).map(m => Object.assign({}, m, { fits: m.gb * 1.4 <= ram ? 'good' : m.gb * 1.1 <= ram ? 'tight' : 'no' }));
+    let hf = [], hfError = ''; if (q.length >= 2 && !settings.internet) hfError = 'Offline mode is on. Turn the internet on to search Hugging Face.'; else if (q.length >= 2) { try { const r = await outbound('https://huggingface.co/api/models?search=' + encodeURIComponent(q) + '&filter=gguf&sort=downloads&direction=-1&limit=24', {}, 8000); if (r.ok) hf = (await r.json()).map(m => ({ id: m.id || m.modelId, name: 'hf.co/' + (m.id || m.modelId), downloads: m.downloads || 0, likes: m.likes || 0, tags: (m.tags || []).filter(t => !/^(gguf|region:|endpoints_compatible|license:|arxiv:|base_model)/.test(t)).slice(0, 4) })); else hfError = 'Hugging Face answered ' + r.status; } catch { hfError = 'Could not reach Hugging Face (offline?).'; } }
+    return { ok: true, ram: Math.round(ram), curated: cur, hf, hfError };
+  }
+
+  // ---------- where things live ----------
+  const dirSize = d => { let n = 0; (function w(x) { let l = []; try { l = fs.readdirSync(x); } catch { return; } for (const f of l) { const q = path.join(x, f); let st; try { st = fs.statSync(q); } catch { continue; } st.isDirectory() ? w(q) : n += st.size; } })(d); return n; };
+  const copyTree = (src, dst, onBytes) => { fs.mkdirSync(dst, { recursive: true }); for (const f of fs.readdirSync(src)) { const a = path.join(src, f), b = path.join(dst, f), st = fs.statSync(a); if (st.isDirectory()) copyTree(a, b, onBytes); else { fs.copyFileSync(a, b); onBytes && onBytes(st.size); } } };
+  const freeOf = pth => { try { const st = fs.statfsSync(pth); return Number(st.bavail) * Number(st.bsize); } catch { return null; } };
+  function checkTarget(pth, need) { if (!path.isAbsolute(pth)) return 'Use a full folder path, like D:\\SKAI.'; try { fs.mkdirSync(pth, { recursive: true }); fs.accessSync(pth, fs.constants.W_OK); } catch (e) { return 'Cannot write to that folder (' + (e.code || 'error') + ').'; } const f = freeOf(pth); if (f != null && f < need) return 'There is not enough free space there.'; return ''; }
+  const runCmd = (cmd, args, env) => new Promise((res, rej) => { try { const c = (ctx.spawn || cp.spawn)(cmd, args, { windowsHide: true, env: env || process.env }); c.on('error', rej); c.on('close', code => res(code)); } catch (e) { rej(e); } });
+  const ollamaDefaultDir = () => process.env.OLLAMA_MODELS || path.join(os.homedir(), '.ollama', 'models');
+  function startModelsDir(dest, move) {
+    const j = { id: uid('j'), kind: 'models-dir', name: dest, status: 'running', pct: 0, note: 'Starting\u2026', started: Date.now() }; jobs[j.id] = j; emit('job', pubJob(j));
+    (async () => { try {
+      const err = checkTarget(dest, 0); if (err) throw new Error(err); const cur = settings.modelsDir || ollamaDefaultDir(), plat = ctx.platform || process.platform; let last = 0;
+      if (move && fs.existsSync(cur) && path.resolve(cur) !== path.resolve(dest)) { const total = dirSize(cur), free = freeOf(dest); if (free != null && free < total * 1.05) throw new Error('Not enough free space on that drive for your existing models.'); let done = 0; j.note = 'Copying your downloaded models\u2026'; copyTree(cur, dest, n => { done += n; j.pct = Math.round(100 * done / Math.max(1, total)); if (Date.now() - last > 300) { emit('job', pubJob(j)); last = Date.now(); } }); }
+      if (plat === 'win32') { j.note = 'Telling Ollama about the new folder\u2026'; emit('job', pubJob(j)); await runCmd('setx', ['OLLAMA_MODELS', dest]); for (const exe of ['ollama app.exe', 'ollama.exe']) await runCmd('taskkill', ['/F', '/IM', exe]).catch(() => {}); try { const sp = (ctx.spawn || cp.spawn)('ollama', ['serve'], { detached: true, stdio: 'ignore', env: Object.assign({}, process.env, { OLLAMA_MODELS: dest }), windowsHide: true }); sp.on && sp.on('error', () => {}); sp.unref && sp.unref(); } catch {} await sleep(ctx.fast ? 10 : 2500); j.note = 'Done. Ollama restarted using the new folder.'; }
+      else j.note = 'Copied. Set the OLLAMA_MODELS environment variable to ' + dest + ' and restart Ollama.';
+      settings.modelsDir = dest; saveSettings(); j.status = 'done'; j.pct = 100;
+    } catch (e) { j.status = 'error'; j.error = String((e && e.message) || e).slice(0, 160); } emit('job', pubJob(j)); })();
+    return pubJob(j);
+  }
+  const cleanTemp = () => { Object.values(chats).forEach(c => { if (c.temp && !runs[c.id] && Date.now() - c.updated > 12 * 3600000) removeChat(c.id); }); };
+  // ---------- login ----------
+  const hashPin = (pin, salt) => crypto.scryptSync(String(pin), salt, 32).toString('hex');
+  const sha = s => crypto.createHash('sha256').update(s).digest('hex');
+  const fails = {}; // ip -> {n, until}
+  function setPin(pin) { pin = String(pin || ''); if (pin.length < 4) throw new Error('Use at least 4 characters.'); settings.pinSalt = crypto.randomBytes(8).toString('hex'); settings.pinHash = hashPin(pin, settings.pinSalt); settings.sessions = []; saveSettings(); }
+  function login(pin, ip) {
+    const f = fails[ip] || { n: 0, until: 0 }; if (Date.now() < f.until) return { ok: false, error: 'Too many tries. Wait a minute.' };
+    if (!settings.pinHash) return { ok: false, error: 'No PIN is set yet. Set one on the PC first.' };
+    const ok = crypto.timingSafeEqual(Buffer.from(hashPin(pin, settings.pinSalt), 'hex'), Buffer.from(settings.pinHash, 'hex'));
+    if (!ok) { f.n++; if (f.n >= 5) { f.n = 0; f.until = Date.now() + 60000; } fails[ip] = f; return { ok: false, error: 'Wrong PIN.' }; }
+    delete fails[ip]; const tok = crypto.randomBytes(24).toString('hex'); settings.sessions = (settings.sessions || []).filter(s => s.exp > Date.now()).slice(-20); settings.sessions.push({ h: sha(tok), exp: Date.now() + 30 * 86400000 }); saveSettings(); return { ok: true, token: tok };
+  }
+  const validToken = tok => !!tok && (settings.sessions || []).some(s => s.h === sha(tok) && s.exp > Date.now());
+  const cookieOf = req => { const m = String(req.headers.cookie || '').match(/(?:^|;\s*)skai=([a-f0-9]+)/); return m ? m[1] : ''; };
+  // "local" means a person sitting at this PC: loopback, no proxy headers, and a localhost Host header. Anything else (phone, tunnel, proxy) needs the PIN.
+  const isLocal = req => { const a = req.socket.remoteAddress || ''; const loop = a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1'; const h = String(req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, ''); return loop && !req.headers['x-forwarded-for'] && !req.headers['x-forwarded-host'] && !req.headers.forwarded && (h === 'localhost' || h === '127.0.0.1' || h === '::1'); };
+  const lanUrls = () => { const out = []; const ifs = os.networkInterfaces(); Object.keys(ifs).forEach(k => (ifs[k] || []).forEach(i => { if (i.family === 'IPv4' && !i.internal) out.push('http://' + i.address + ':' + settings.port); })); return out; };
+
+  // ---------- the HTTP server ----------
+  let server = null, curPort = 0;
+  const send = (res, code, body, type, extra) => { const b = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body); res.writeHead(code, Object.assign({ 'content-type': type || 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }, extra || {})); res.end(b); };
+  const readBody = (req, max) => new Promise((res, rej) => { let n = 0; const ch = []; req.on('data', d => { n += d.length; if (n > (max || 8e6)) { rej(new Error('too big')); req.destroy(); } else ch.push(d); }); req.on('end', () => { try { res(ch.length ? JSON.parse(Buffer.concat(ch).toString('utf8')) : {}); } catch { rej(new Error('bad json')); } }); req.on('error', rej); });
+  async function api(req, res, u) {
+    const m = req.method, p = u.pathname; let b = {}; if (m !== 'GET' && m !== 'HEAD' && m !== 'DELETE') b = await readBody(req);
+    const chatOr404 = id => { const c = chats[id]; if (!c) { send(res, 404, { ok: false, error: 'Chat not found.' }); return null; } return c; };
+    let mm;
+    if (p === '/api/state' && m === 'GET') return send(res, 200, { ok: true, version: VERSION, settings: publicSettings(), quick: QUICK, agents: agents.map(a => { const x = Object.assign({}, a); delete x._next; delete x._dailyDone; return x; }), chats: Object.values(chats).map(chatMeta).sort((x, y) => (y.pinned - x.pinned) || y.updated - x.updated), jobs: Object.values(jobs).map(pubJob), server: { port: curPort, urls: lanUrls(), network: !!settings.network, local: isLocal(req) }, presets: { agents: PRESET_AGENTS, teams: PRESET_TEAMS.map(t => ({ title: t.title, topic: t.topic, members: t.members.map(x => x[0]) })) } });
+    if (p === '/api/events') { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' }); res.write('retry: 2500\n\n'); clients.add(res); const hb = setInterval(() => { try { res.write(': hb\n\n'); } catch {} }, 25000); req.on('close', () => { clearInterval(hb); clients.delete(res); }); return; }
+    if (p === '/api/settings' && m === 'POST') {
+      const prevNet = settings.network, prevPort = settings.port;
+      if (b.userName != null) settings.userName = String(b.userName).trim().slice(0, 30) || 'You'; if (b.theme) settings.theme = ['dark', 'light', 'amoled'].includes(b.theme) ? b.theme : 'dark'; if (b.notify != null) settings.notify = !!b.notify;
+      if (b.quiet) settings.quiet = { on: !!b.quiet.on, from: String(b.quiet.from || '23:00'), to: String(b.quiet.to || '08:00') }; if (b.defaultModel !== undefined) settings.defaultModel = b.defaultModel && b.defaultModel.model ? { provider: String(b.defaultModel.provider), model: String(b.defaultModel.model) } : null;
+      if (b.providers) settings.providers = b.providers.slice(0, 8).map(x => { const old = provider(x.id) || {}; return { id: String(x.id || uid('p')).replace(/[^\w-]/g, ''), name: String(x.name || 'Provider').slice(0, 30), kind: x.kind === 'ollama' ? 'ollama' : 'openai', url: String(x.url || '').trim().slice(0, 200), key: x.key && !/^\u2022+$/.test(x.key) ? String(x.key) : (old.key || '') }; });
+      if (b.port != null) settings.port = clamp(b.port, 1024, 65535, 3939);
+      if (b.internet != null) { if (!isLocal(req)) return send(res, 403, { ok: false, error: 'Change this from the PC itself.' }); settings.internet = !!b.internet; emit('settings', { internet: settings.internet }); }
+      if (b.pin) { if (!isLocal(req)) return send(res, 403, { ok: false, error: 'Set the PIN from the PC itself.' }); try { setPin(b.pin); } catch (e) { return send(res, 400, { ok: false, error: e.message }); } }
+      if (b.network != null) { if (b.network && !settings.pinHash && !b.pin) return send(res, 400, { ok: false, error: 'Set a PIN before allowing other devices.' }); if (!isLocal(req) && b.network !== settings.network) return send(res, 403, { ok: false, error: 'Change this from the PC itself.' }); settings.network = !!b.network; }
+      saveSettings(); send(res, 200, { ok: true, settings: publicSettings(), server: { port: curPort, urls: lanUrls(), network: !!settings.network } });
+      if (prevNet !== settings.network || prevPort !== settings.port) setTimeout(() => restart().catch(() => {}), 300); return;
+    }
+    if (p === '/api/models' && m === 'GET') { const out = [], errors = {}; await Promise.all(settings.providers.map(async pr => { try { out.push(...await listModels(pr)); errors[pr.id] = ''; } catch (e) { errors[pr.id] = /abort/i.test(e.message) ? 'No answer' : /fetch failed|ECONN/i.test(e.message) ? 'Not running' : e.message; } })); return send(res, 200, { ok: true, models: out, errors, ram: Math.round(os.totalmem() / 1073741824) }); }
+    if (p === '/api/models/browse' && m === 'GET') return send(res, 200, await browse(u.searchParams.get('q')));
+    if (p === '/api/models/pull' && m === 'POST') { try { return send(res, 200, { ok: true, job: startPull(b.provider, b.name) }); } catch (e) { return send(res, 400, { ok: false, error: e.message }); } }
+    if (p === '/api/models/delete' && m === 'POST') { const pr = provider(b.provider || 'ollama'); if (!pr || pr.kind !== 'ollama') return send(res, 400, { ok: false, error: 'Delete models in LM Studio itself.' }); try { const r = await F(purl(pr, '/api/delete'), { method: 'DELETE', headers: hdr(pr), body: JSON.stringify({ name: b.name }) }); return send(res, r.ok ? 200 : 400, r.ok ? { ok: true } : { ok: false, error: await errText(r, pr) }); } catch (e) { return send(res, 400, { ok: false, error: friendly(e, pr) }); } }
+    if ((p === '/api/models/install-ollama' || p === '/api/models/lms-get') && m === 'POST' && !settings.internet) return send(res, 400, { ok: false, error: 'Offline mode is on. Turn the internet on to do this.' });
+    if (p === '/api/models/install-ollama' && m === 'POST') { if (!isLocal(req)) return send(res, 403, { ok: false, error: 'Do this from the PC itself.' }); if (process.platform !== 'win32') return send(res, 400, { ok: false, error: 'Install Ollama from ollama.com on this system.' }); return send(res, 200, { ok: true, job: startCmd('install', 'Ollama', 'winget', ['install', '-e', '--id', 'Ollama.Ollama', '--accept-source-agreements', '--accept-package-agreements']) }); }
+    if (p === '/api/models/lms-get' && m === 'POST') { if (!isLocal(req)) return send(res, 403, { ok: false, error: 'Do this from the PC itself.' }); const n = String(b.name || '').trim(); if (!/^[\w.\-:/@ ]+$/.test(n) || n.length > 160) return send(res, 400, { ok: false, error: 'That name looks wrong.' }); const exe = process.platform === 'win32' ? path.join(os.homedir(), '.lmstudio', 'bin', 'lms.exe') : 'lms'; return send(res, 200, { ok: true, job: startCmd('lms', n, fs.existsSync(exe) || process.platform !== 'win32' ? exe : 'lms', ['get', n, '--yes']) }); }
+    if ((mm = p.match(/^\/api\/jobs\/([\w]+)\/cancel$/)) && m === 'POST') { const j = jobs[mm[1]]; if (j) { try { j.abort && j.abort.abort(); j.proc && j.proc.kill(); } catch {} if (j.status === 'running') { j.status = 'cancelled'; emit('job', pubJob(j)); } } return send(res, 200, { ok: true }); }
+    if (p === '/api/agents' && m === 'POST') { const a = cleanAgent(b); agents.push(a); saveAgents(); emit('agents', { agents }); return send(res, 200, { ok: true, agent: a }); }
+    if ((mm = p.match(/^\/api\/agents\/([\w]+)$/))) { const a = agentById(mm[1]); if (!a) return send(res, 404, { ok: false, error: 'AI not found.' });
+      if (m === 'PUT') { const n = cleanAgent(b, a); agents[agents.indexOf(a)] = n; saveAgents(); emit('agents', { agents }); return send(res, 200, { ok: true, agent: n }); }
+      if (m === 'DELETE') { agents = agents.filter(x => x.id !== a.id); Object.values(chats).forEach(c => { if (c.members.some(x => x.agentId === a.id)) { c.members = c.members.filter(x => x.agentId !== a.id); if (c.type === 'dm' || !c.members.length) removeChat(c.id); else saveChat(c); } }); saveAgents(); emit('agents', { agents }); return send(res, 200, { ok: true }); }
+      if (m === 'POST' && false) return; }
+    if ((mm = p.match(/^\/api\/agents\/([\w]+)\/ping$/)) && m === 'POST') { const a = agentById(mm[1]); if (!a) return send(res, 404, { ok: false }); a.proactive = a.proactive || { enabled: true }; send(res, 200, { ok: true }); proactiveTick(a.id).catch(() => {}); return; }
+    if (p === '/api/chats' && m === 'POST') { if (b.template != null) { const t = PRESET_TEAMS[+b.template]; if (!t) return send(res, 400, { ok: false, error: 'No such template.' }); const dm = settings.defaultModel || {}; const ids = t.members.map(x => { const a = cleanAgent({ name: x[0], emoji: x[1], color: x[2], role: x[3], persona: x[4], provider: dm.provider || '', model: dm.model || '' }); agents.push(a); return a.id; }); saveAgents(); emit('agents', { agents }); const c = createChat({ type: 'group', agentIds: ids, title: t.title, topic: t.topic, rules: t.rules, mode: t.mode }); return send(res, 200, { ok: true, chat: c }); }
+      if (!(b.agentIds || []).length && !b.temp) return send(res, 400, { ok: false, error: 'Pick at least one AI.' }); const c = createChat(b); return send(res, 200, { ok: true, chat: c }); }
+    if ((mm = p.match(/^\/api\/chats\/([\w]+)$/))) { const c = chatOr404(mm[1]); if (!c) return; if (m === 'GET') return send(res, 200, { ok: true, chat: c }); if (m === 'PUT') { updateChat(c, b); return send(res, 200, { ok: true, chat: chatMeta(c) }); } if (m === 'DELETE') { removeChat(c.id); return send(res, 200, { ok: true }); } }
+    if ((mm = p.match(/^\/api\/chats\/([\w]+)\/(messages|stop|read|auto|nudge|clear|export)$/))) { const c = chatOr404(mm[1]); if (!c) return; const act = mm[2];
+      if (act === 'messages' && m === 'POST') { const text = String(b.text || '').trim().slice(0, 20000); const images = (Array.isArray(b.images) ? b.images : []).filter(i => /^data:image\//.test(i)).slice(0, 4); if (!text && !images.length) return send(res, 400, { ok: false, error: 'Empty message.' });
+        if (c.type === 'dm' && c.members[0].agentId === 'quick' && /^\/remember\s+/i.test(text)) { const sm0 = addMsg(c, { id: uid('m'), role: 'system', text: 'Quick chats are temporary and do not keep memories.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm0 }); return send(res, 200, { ok: true }); }
+        if (c.type === 'dm' && /^\/remember\s+/i.test(text)) { const a = agentById(c.members[0].agentId); a.memory = ((a.memory ? a.memory + '\n' : '') + '- ' + text.replace(/^\/remember\s+/i, '')).slice(-4000); saveAgents(); const sm = addMsg(c, { id: uid('m'), role: 'system', text: '\u2713 ' + a.name + ' will remember that.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm }); saveChat(c); return send(res, 200, { ok: true }); }
+        const screen = typeof b.screen === 'string' && /^data:image\//.test(b.screen) && b.screen.length < 3e6 ? b.screen : ''; const um = addMsg(c, { id: uid('m'), role: 'user', name: settings.userName, text, images: images.length ? images : undefined, voice: b.voice ? true : undefined, screen: screen ? true : undefined, t: Date.now() }); c.unread = 0; settings.lastActive = Date.now(); emit('msg', { chatId: c.id, msg: um }); emit('chat', chatMeta(c)); saveChat(c); send(res, 200, { ok: true, msg: um });
+        if (c.type === 'dm') { const a0 = agentById(c.members[0].agentId); if (a0 && a0.disabled) { const sm = addMsg(c, { id: uid('m'), role: 'system', text: a0.name + ' is turned off. Turn them on in AIs.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm }); saveChat(c); return; } }
+        runChat(c, { type: 'user', text, screen, voice: !!b.voice }).catch(() => {}); return; }
+      if (act === 'stop') { stopChat(c.id); return send(res, 200, { ok: true }); }
+      if (act === 'read') { c.unread = 0; saveChat(c); emit('chat', chatMeta(c)); return send(res, 200, { ok: true }); }
+      if (act === 'auto') { send(res, 200, { ok: true }); runChat(c, { type: 'auto', rounds: clamp(b.rounds, 1, 50, 6) }).catch(() => {}); return; }
+      if (act === 'nudge') { send(res, 200, { ok: true }); runChat(c, { type: 'nudge', agentId: b.agentId }).catch(() => {}); return; }
+      if (act === 'clear') { stopChat(c.id); c.messages = []; c.unread = 0; saveChat(c); emit('chat', chatMeta(c)); emit('chat-cleared', { id: c.id }); return send(res, 200, { ok: true }); }
+      if (act === 'export') { const md = '# ' + c.title + '\n\n' + c.messages.filter(x => x.role !== 'system').map(x => '**' + (x.role === 'user' ? settings.userName : x.name) + '** (' + new Date(x.t).toLocaleString() + ')\n\n' + x.text).join('\n\n---\n\n'); return send(res, 200, md, 'text/markdown; charset=utf-8', { 'content-disposition': 'attachment; filename="' + c.title.replace(/[^\w\- ]/g, '') + '.md"' }); } }
+    if ((mm = p.match(/^\/api\/chats\/([\w]+)\/messages\/([\w]+)(\/regenerate)?$/))) { const c = chatOr404(mm[1]); if (!c) return; const msg = c.messages.find(x => x.id === mm[2]); if (!msg) return send(res, 404, { ok: false, error: 'Message not found.' });
+      if (mm[3] && m === 'POST') { const a = agentById(msg.agentId); if (!a) return send(res, 400, { ok: false, error: 'That AI was deleted.' }); stopChat(c.id); const i = c.messages.indexOf(msg); if (c.type === 'dm') c.messages.splice(i); else c.messages.splice(i, 1); saveChat(c); emit('chat-reload', { id: c.id }); send(res, 200, { ok: true }); runChat(c, { type: 'nudge', agentId: a.id }).catch(() => {}); return; }
+      if (m === 'PUT') { msg.text = String(b.text || '').slice(0, 20000); msg.edited = true; saveChat(c); emit('msg-edit', { chatId: c.id, msg }); return send(res, 200, { ok: true }); }
+      if (m === 'DELETE') { c.messages.splice(c.messages.indexOf(msg), 1); saveChat(c); emit('msg-drop', { chatId: c.id, msgId: msg.id }); return send(res, 200, { ok: true }); } }
+    if (p === '/api/audit' && m === 'GET') return send(res, 200, { ok: true, items: audit.slice(-100).reverse() });
+    if ((mm = p.match(/^\/api\/audit\/([\w]+)\/undo$/)) && m === 'POST') { const e = audit.find(x => x.id === mm[1]); if (!e) return send(res, 404, { ok: false, error: 'Not found.' }); if (e.undone) return send(res, 400, { ok: false, error: 'Already undone.' }); const t = agentById(e.targetId); if (!t) return send(res, 404, { ok: false, error: 'That AI was deleted.' });
+      SNAP.forEach(k => { const v = e.before[k]; t[k] = v === null ? (k === 'rules' ? [] : k === 'disabled' ? false : k === 'temperature' ? 0.8 : '') : v; }); e.undone = true; saveAgents(); saveAudit(); emit('agents', { agents }); emit('audit', {}); return send(res, 200, { ok: true }); }
+    if (p === '/api/setup/info' && m === 'GET') { if (!isLocal(req)) return send(res, 403, { ok: false, error: 'Do this from the PC itself.' }); let drives = []; try { drives = ctx.drives ? await ctx.drives() : []; } catch {} return send(res, 200, { ok: true, dataDir: DIR, defaultDataDir: ctx.defaultDir || DIR, dataBytes: dirSize(DIR), modelsDir: settings.modelsDir || ollamaDefaultDir(), modelsCustom: !!settings.modelsDir, drives, ram: Math.round(os.totalmem() / 1073741824), platform: ctx.platform || process.platform }); }
+    if (p === '/api/setup/data-dir' && m === 'POST') { if (!isLocal(req)) return send(res, 403, { ok: false, error: 'Do this from the PC itself.' });
+      const t = String(b.path || '').trim().replace(/^"|"$/g, ''); if (!t) return send(res, 400, { ok: false, error: 'Pick a folder.' }); if (!path.isAbsolute(t)) return send(res, 400, { ok: false, error: 'Use a full folder path, like D:\\SKAI.' });
+      const target = path.basename(t).toLowerCase() === 'skai' ? t : path.join(t, 'SKAI'), cur = path.resolve(DIR), tg = path.resolve(target); if (tg === cur) return send(res, 200, { ok: true, same: true, dir: DIR });
+      if (tg.startsWith(cur + path.sep) || cur.startsWith(tg + path.sep)) return send(res, 400, { ok: false, error: 'Pick a folder that is not inside the current data folder.' });
+      flush(); const err = checkTarget(target, dirSize(DIR) * 1.2 + 1e6); if (err) return send(res, 400, { ok: false, error: err });
+      try { copyTree(DIR, target); } catch (e) { return send(res, 500, { ok: false, error: 'Copy failed: ' + String(e.message).slice(0, 100) + '. Nothing was changed.' }); }
+      try { ctx.setDataDir && ctx.setDataDir(target); } catch {} send(res, 200, { ok: true, restart: true, dir: target, old: DIR }); setTimeout(() => { try { ctx.restartWith && ctx.restartWith(target); } catch {} }, 500); return; }
+    if (p === '/api/setup/models-dir' && m === 'POST') { if (!isLocal(req)) return send(res, 403, { ok: false, error: 'Do this from the PC itself.' }); const t = String(b.path || '').trim().replace(/^"|"$/g, ''); if (!path.isAbsolute(t)) return send(res, 400, { ok: false, error: 'Use a full folder path, like D:\\Models.' }); return send(res, 200, { ok: true, job: startModelsDir(t, !!b.move) }); }
+    if (p === '/api/setup/finish' && m === 'POST') { if (!isLocal(req)) return send(res, 403, { ok: false, error: 'Do this from the PC itself.' }); if (b.userName) settings.userName = String(b.userName).trim().slice(0, 30) || 'You'; if (b.internet != null) settings.internet = !!b.internet; settings.setupDone = true; saveSettings(); return send(res, 200, { ok: true, settings: publicSettings() }); }
+    if (p === '/api/export' && m === 'GET') return send(res, 200, { settings: publicSettings(), agents, chats: Object.values(chats) }, 'application/json', { 'content-disposition': 'attachment; filename="skai-backup.json"' });
+    send(res, 404, { ok: false, error: 'Not found' });
+  }
+  async function handle(req, res) {
+    try {
+      const u = new URL(req.url, 'http://x'), local = isLocal(req), p = u.pathname;
+      const authed = local || validToken(cookieOf(req));
+      // other websites must never be able to talk to this server while you are logged in or sitting at the PC
+      const origin = req.headers.origin; if (origin && req.method !== 'GET' && req.method !== 'HEAD') { let oh = ''; try { oh = new URL(origin).host; } catch {} if (oh !== req.headers.host) return send(res, 403, { ok: false, error: 'Cross-site request blocked.' }); }
+      if (p === '/api/login' && req.method === 'POST') { const b = await readBody(req, 2000); const r = login(b.pin, req.socket.remoteAddress); if (!r.ok) return send(res, 401, r); return send(res, 200, { ok: true }, 'application/json', { 'set-cookie': 'skai=' + r.token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000' }); }
+      if (p === '/api/logout' && req.method === 'POST') { const t = cookieOf(req); settings.sessions = (settings.sessions || []).filter(s => s.h !== sha(t)); saveSettings(); return send(res, 200, { ok: true }, 'application/json', { 'set-cookie': 'skai=; Path=/; Max-Age=0' }); }
+      if (p === '/api/session') return send(res, 200, { ok: true, authed, local, needsPin: !authed, hasPin: !!settings.pinHash });
+      if (p.startsWith('/api/')) { if (!authed) return send(res, 401, { ok: false, error: 'Sign in first.', needsPin: true }); return await api(req, res, u); }
+      // the website itself (the sign-in screen is part of the page, so the page is always served)
+      let f = path.normalize(path.join(WEB, p === '/' ? 'index.html' : p)); if (!f.startsWith(path.normalize(WEB)) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(WEB, 'index.html');
+      send(res, 200, fs.readFileSync(f), MIME[path.extname(f).toLowerCase()] || 'application/octet-stream', { 'cache-control': 'no-cache' });
+    } catch (e) { try { send(res, 500, { ok: false, error: String((e && e.message) || e).slice(0, 160) }); } catch {} }
+  }
+  async function start() {
+    if (server) return { ok: true, port: curPort };
+    const host = settings.network ? '0.0.0.0' : '127.0.0.1'; let port = settings.port;
+    for (let i = 0; i < 12; i++, port++) { try { await new Promise((res, rej) => { const s = http.createServer(handle); s.once('error', rej); s.listen(port, host, () => { server = s; s.removeListener('error', rej); res(); }); }); curPort = port; break; } catch (e) { if (e.code !== 'EADDRINUSE') return { ok: false, error: e.message }; } }
+    if (!server) return { ok: false, error: 'No free port near ' + settings.port + '.' }; if (curPort !== settings.port) { settings.port = curPort; saveSettings(); } startScheduler(); return { ok: true, port: curPort };
+  }
+  async function stop() { flush(); Object.keys(runs).forEach(stopChat); clearInterval(ptimer); ptimer = null; clients.forEach(r => { try { r.end(); } catch {} }); clients.clear(); if (server) { const s = server; server = null; await new Promise(r => { s.close(r); s.closeAllConnections && s.closeAllConnections(); }); } }
+  async function restart() { await stop(); return start(); }
+  const status = () => ({ running: !!server, port: curPort, network: !!settings.network, urls: lanUrls(), busy: Object.keys(runs).length > 0, background: !!settings.network || agents.some(a => a.proactive && a.proactive.enabled) });
+  return { start, stop, restart, status, flush, _: { settings: () => settings, agents: () => agents, chats, proactiveTick, systemFor, historyFor, pickNext, browse, jobs } };
+}
+module.exports = { create, CURATED, PRESET_TEAMS, PRESET_AGENTS };

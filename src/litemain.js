@@ -4,6 +4,7 @@ const { app, BrowserWindow, ipcMain, shell, dialog, Menu, Tray, nativeImage, glo
 const path = require('path'), fs = require('fs'), cp = require('child_process');
 
 function run(LITE) {
+  const BG = process.argv.includes('--background');
   const SHARED = path.join(app.getPath('appData'), 'SKBox');                    // the same folder SKBox keeps servers.json in
   app.setPath('userData', path.join(app.getPath('appData'), 'SKBox Lite'));    // Chromium's own files, kept apart from SKBox so both can run at once
   const store = require('./lib/store').make(SHARED), own = require('./lib/store').make(app.getPath('userData'));
@@ -12,6 +13,14 @@ function run(LITE) {
   const cfg = () => Object.assign({ apps: {}, micHotkey: 'Ctrl+Alt+M', overlayHotkey: 'Ctrl+Alt+O' }, store.read('skextras', {}));
   const appDir = id => { const a = cfg().apps[id]; return a && a.dir && fs.existsSync(path.join(a.dir, 'manifest.json')) ? a.dir : ''; };
   const readManifest = d => { try { return JSON.parse(fs.readFileSync(path.join(d, 'manifest.json'), 'utf8')); } catch { return {}; } };
+  // SKAI keeps its data in a folder you can put on any drive. A small pointer file remembers where.
+  const aiPtr = path.join(SHARED, 'skai-location.json'), aiDefault = path.join(SHARED, 'skai'); let ai = null, aiWarned = false;
+  const aiDir = () => { try { const j = JSON.parse(fs.readFileSync(aiPtr, 'utf8')); if (j && j.dir) { if (fs.existsSync(j.dir)) return j.dir; if (!aiWarned) { aiWarned = true; setTimeout(() => { try { dialog.showErrorBox('SKAI', 'Your SKAI data folder is not available:\n' + j.dir + '\n\nIs the drive plugged in? SKAI will start empty until it is back. Nothing was deleted.'); } catch {} }, 1500); } } } catch {} return aiDefault; };
+  const mkAi = dir => require('./lib/skai').create({ dir, defaultDir: aiDefault, webDir: path.join(appDir('ai') || '', 'web'), version: (readManifest(appDir('ai') || '') || {}).version, spawn: cp.spawn,
+    drives: async () => { const r = await servers.run('sksDrives', {}); return (r && r.drives) || []; },
+    setDataDir: d => { fs.writeFileSync(aiPtr, JSON.stringify({ dir: d })); },
+    restartWith: async d => { const old = ai; ai = null; try { old && await old.stop(); } catch {} ai = mkAi(d); const r = await ai.start(); const w = wins.ai; if (w && !w.isDestroyed() && r.ok) setTimeout(() => { try { w.loadURL('http://localhost:' + r.port + '/'); } catch {} }, 800); } });
+  const aiEngine = () => ai || (ai = mkAi(aiDir()));
   const wins = {}, overlays = {}; let tray = null, quitting = false;
   const broadcast = (ch, p) => Object.values(wins).concat(Object.values(overlays)).forEach(w => { try { if (w && !w.isDestroyed()) w.webContents.send('x:event', ch, p); } catch {} });
   const send = broadcast;
@@ -23,7 +32,7 @@ function run(LITE) {
     encrypt: t => { try { return safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(String(t)).toString('base64') : null; } catch { return null; } },
     decrypt: b => { try { return safeStorage.decryptString(Buffer.from(String(b), 'base64')); } catch { return ''; } },
     notify: (t, b) => { try { if (Notification.isSupported()) new Notification({ title: t, body: b }).show(); } catch {} } });
-  const skmusic = require('./lib/skmusic').create({ BrowserWindow, send, apiKeyOverride: () => (store.read('settings', {}) || {}).musicApiKey || '' });
+  const skmusic = require('./lib/skmusic').create({ BrowserWindow, send, siteUrl: () => (store.read('settings', {}) || {}).siteUrl, apiKeyOverride: () => (store.read('settings', {}) || {}).musicApiKey || '' });
   ipcMain.on('skmusic:player', (_e, n, d) => { try { skmusic.onPlayerEvent(n, d); } catch {} });
   setInterval(() => { try { if (servers._.list().list.some(s => s.external)) send('sks:tick', 1); } catch {} }, 5000).unref();   // a server started in SKBox shows up here
 
@@ -32,22 +41,24 @@ function run(LITE) {
   const credSet = (u, p) => { try { if (u && p && safeStorage.isEncryptionAvailable()) own.write('musicCred', { u, p: safeStorage.encryptString(p).toString('base64') }); else own.write('musicCred', null); } catch {} };
 
   // ---- windows ----
-  function keepRunning(id) { try { if (id === 'servers') return servers.anyRunning(); if (id === 'music') return !!skmusic.pub().playing; if (id === 'mic') return !!micState.on; } catch {} return false; }
+  function keepRunning(id) { try { if (id === 'servers') return servers.anyRunning(); if (id === 'music') return !!skmusic.pub().playing; if (id === 'mic') return !!micState.on; if (id === 'ai') { const s = ai && ai.status(); return !!(s && s.running && (s.background || s.busy)); } } catch {} return false; }
   function maybeQuit() { if (quitting) return; if (!Object.values(wins).some(w => w && !w.isDestroyed()) && !['servers', 'music', 'mic'].some(keepRunning)) app.quit(); }
   function trayUpdate() {
     const hidden = Object.values(wins).some(w => w && !w.isDestroyed() && !w.isVisible()), bg = ['servers', 'music', 'mic'].some(keepRunning);
     if (!hidden && !bg) { if (tray) { tray.destroy(); tray = null; } return; }
-    if (!tray) { tray = new Tray(nativeImage.createFromPath(path.join(ICO, 'hub.png')).resize({ width: 16, height: 16 })); tray.on('click', () => { const id = Object.keys(wins)[0]; if (id) openWin(id); }); }
-    tray.setToolTip(APPS[LITE].name + ' (running)'); tray.setContextMenu(Menu.buildFromTemplate([...Object.keys(wins).map(id => ({ label: 'Open ' + APPS[id].name, click: () => openWin(id) })), { type: 'separator' }, { label: 'Quit (stops servers, music and the mic)', click: () => { quitting = true; app.quit(); } }]));
+    if (!tray) { tray = new Tray(nativeImage.createFromPath(path.join(ICO, 'hub.png')).resize({ width: 16, height: 16 })); tray.on('click', () => { const id = Object.keys(wins)[0] || (ai && appDir('ai') ? 'ai' : ''); if (id) openWin(id); }); }
+    tray.setToolTip(APPS[LITE].name + ' (running)'); tray.setContextMenu(Menu.buildFromTemplate([...Object.keys(wins).concat(ai && appDir('ai') && !wins.ai ? ['ai'] : []).map(id => ({ label: 'Open ' + APPS[id].name, click: () => openWin(id) })), { type: 'separator' }, { label: 'Quit (stops servers, music and the mic)', click: () => { quitting = true; app.quit(); } }]));
   }
   function openWin(id) {
     if (wins[id] && !wins[id].isDestroyed()) { const w = wins[id]; if (w.isMinimized()) w.restore(); w.show(); w.focus(); return w; }
-    const meta = { servers: [1020, 700], music: [1120, 740], mic: [480, 700] }[id], d = appDir(id); if (!meta || !d) return null;
+    const meta = { servers: [1020, 700], music: [1120, 740], mic: [480, 700], ai: [1180, 780] }[id], d = appDir(id); if (!meta || !d) return null;
     const w = new BrowserWindow({ width: meta[0], height: meta[1], minWidth: id === 'mic' ? 420 : 760, minHeight: 520, title: APPS[id].name, backgroundColor: '#0e1116', icon: path.join(d, 'icon.png'), show: false, autoHideMenuBar: true,
-      webPreferences: { preload: path.join(__dirname, 'litePreload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: id === 'servers', devTools: !packaged } });
-    w.setMenuBarVisibility(false); wins[id] = w; w.loadFile(path.join(d, readManifest(d).main || 'index.html'), { query: { app: id } }); w.once('ready-to-show', () => w.show());
+      webPreferences: Object.assign({ contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: id === 'servers', devTools: !packaged }, id === 'ai' ? {} : { preload: path.join(__dirname, 'litePreload.js') }) });
+    w.setMenuBarVisibility(false); wins[id] = w; w.once('ready-to-show', () => w.show());
+    if (id === 'ai') { aiEngine().start().then(r => { if (r.ok) w.loadURL('http://localhost:' + r.port + '/'); else { dialog.showErrorBox('SKAI', 'Could not start: ' + r.error); w.destroy(); } }); }
+    else w.loadFile(path.join(d, readManifest(d).main || 'index.html'), { query: { app: id } });
     w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
-    w.webContents.on('will-navigate', (e, url) => { if (!/^file:/i.test(url)) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); } });
+    w.webContents.on('will-navigate', (e, url) => { if (id === 'ai' && /^http:\/\/(localhost|127\.0\.0\.1):/i.test(url)) return; if (!/^file:/i.test(url)) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); } });
     w.on('close', e => { if (!quitting && keepRunning(id)) { e.preventDefault(); w.hide(); trayUpdate(); } });
     w.on('closed', () => { delete wins[id]; trayUpdate(); setTimeout(maybeQuit, 400); });
     return w;
@@ -100,6 +111,7 @@ function run(LITE) {
       if (n === 'appOverlayInfo') return { ok: true, on: !!(overlays[a.kind] && !overlays[a.kind].isDestroyed()) };
       if (n === 'appOverlaySet') { const w = overlays[a.kind]; if (w && !w.isDestroyed()) { if (a.through != null) { w.setIgnoreMouseEvents(!!a.through, { forward: true }); } if (a.corner) { const wa = screen.getDisplayNearestPoint(w.getBounds()).workArea, b = w.getBounds(), m = 16; w.setPosition(/l/.test(a.corner) ? wa.x + m : wa.x + wa.width - b.width - m, /t/.test(a.corner) ? wa.y + m : wa.y + wa.height - b.height - m); } } if (a.through != null) own.write('overlay_' + a.kind, Object.assign(own.read('overlay_' + a.kind, {}), { through: !!a.through })); return { ok: true }; }
       if (n === 'appRelay') { Object.values(overlays).concat(Object.values(wins)).forEach(w => { try { if (w && !w.isDestroyed() && w.webContents !== e.sender) w.webContents.send('x:event', String(a.ch), a.data); } catch {} }); return { ok: true }; }
+      if (n === 'appCopy') { try { clipboard.writeText(String(a.text || '').slice(0, 2000)); return { ok: true }; } catch { return { ok: false }; } }
       if (n === 'appHide') { const w = BrowserWindow.fromWebContents(e.sender); if (w) w.close(); return { ok: true }; }
       if (n === 'appOpenUrl') { if (/^https?:\/\//i.test(String(a.url))) shell.openExternal(String(a.url)); return { ok: true }; }
       if (n === 'micSet') { if (a.on != null) micState.on = !!a.on; if (a.muted != null) micState.muted = !!a.muted; if (a.on != null) trayUpdate(); return { ok: true }; }
@@ -113,14 +125,22 @@ function run(LITE) {
   if (!app.requestSingleInstanceLock()) { app.quit(); return; }
   app.on('second-instance', (_e, argv) => { const m = (argv || []).map(String).find(x => /^--lite=/.test(x)), id = m ? m.slice(7) : ''; if (APPS[id]) { if (!openWin(id)) dialog.showErrorBox('SKBox', APPS[id].name + ' is not installed. Install it from SKExtras in SKBox.'); } });
   app.whenReady().then(() => {
-    { const ses = session.defaultSession; ses.setPermissionRequestHandler((wc, perm, cb) => cb(perm === 'media' && /^file:/i.test(wc.getURL()))); ses.setPermissionCheckHandler((wc, perm) => perm === 'media'); }
+    { const ses = session.defaultSession, own = u => /^file:/i.test(u) || /^http:\/\/localhost:\d+\//i.test(u);   // only our own pages may use the microphone, screen sharing and notifications
+      ses.setPermissionRequestHandler((wc, perm, cb) => cb(own(wc.getURL()) && ['media', 'display-capture', 'notifications'].includes(perm)));
+      ses.setPermissionCheckHandler((wc, perm) => !!wc && own(wc.getURL()) && ['media', 'display-capture', 'notifications'].includes(perm));
+      ses.setDisplayMediaRequestHandler(async (req, cb) => { try {
+        const u = (req.frame && req.frame.url) || ''; if (!own(u)) return cb({});
+        const { desktopCapturer } = require('electron'); const list = (await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } })).slice(0, 8); if (!list.length) return cb({});
+        let pick = list[0]; if (list.length > 1) { const r = await dialog.showMessageBox(wins.ai && !wins.ai.isDestroyed() ? wins.ai : undefined, { type: 'question', title: 'Share with your AIs', message: 'What do you want to show them?', buttons: list.map(x => x.name.slice(0, 60)).concat(['Cancel']), cancelId: list.length, noLink: true }); if (r.response === list.length) return cb({}); pick = list[r.response]; }
+        cb({ video: pick }); } catch { cb({}); } }); }
     Menu.setApplicationMenu(null); if (process.platform === 'win32') app.setAppUserModelId('net.skbox.lite.' + LITE);
+    if (BG && LITE === 'ai') { if (appDir('ai')) { aiEngine().start().then(() => { trayUpdate(); if (!keepRunning('ai')) app.quit(); }); regHotkeys(); return; } app.quit(); return; }
     if (!APPS[LITE] || !openWin(LITE)) { dialog.showErrorBox('SKBox', (APPS[LITE] ? APPS[LITE].name : 'That app') + ' is not installed. Open SKBox, go to SKExtras and install it.'); app.quit(); return; }
     regHotkeys();
   });
   app.on('window-all-closed', () => {});
   let stopping = false;
-  app.on('before-quit', e => { quitting = true; if (stopping || !servers.anyRunning()) return; e.preventDefault(); stopping = true; servers.stopAll(20000).finally(() => app.quit()); });
+  app.on('before-quit', e => { quitting = true; try { ai && ai.stop(); } catch {} if (stopping || !servers.anyRunning()) return; e.preventDefault(); stopping = true; servers.stopAll(20000).finally(() => app.quit()); });
   app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch {} try { skmusic.stop(); } catch {} try { micPS && micPS.kill(); } catch {} });
 }
 module.exports = { run };

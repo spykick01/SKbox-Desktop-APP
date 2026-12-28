@@ -36,7 +36,7 @@ const objOf = fields => { const o = {}; Object.keys(fields || {}).forEach(k => {
 const dec = s => String(s == null ? '' : s).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const parseDur = iso => { const m = String(iso || '').match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
 const isShort = (t, d) => (d > 0 && d < 45) || /#shorts?\b/i.test(t || '');
-const cleanTrack = t => t && t.id ? { id: String(t.id), title: String(t.title || '').slice(0, 200), artist: String(t.artist || '').slice(0, 120), thumb: String(t.thumb || ('https://i.ytimg.com/vi/' + String(t.id).replace(/[^\w-]/g, '') + '/mqdefault.jpg')).slice(0, 400), dur: +t.dur || 0 } : null;
+const cleanTrack = t => t && t.id ? { id: String(t.id), title: String(t.title || '').slice(0, 200), artist: String(t.artist || '').slice(0, 120), thumb: String(t.thumb || ('https://i.ytimg.com/vi/' + String(t.id).replace(/[^\w-]/g, '') + '/mqdefault.jpg')).slice(0, 400), dur: +t.dur || 0, dz: t.dz ? String(t.dz) : undefined, aid: +t.aid || undefined, album: t.album ? String(t.album).slice(0, 120) : undefined } : null;
 function parseLrc(txt) {
   const out = []; String(txt || '').split(/\r?\n/).forEach(l => { const m = l.match(/^((?:\[\d+:\d+(?:\.\d+)?\])+)\s*(.*)$/); if (!m) return; const text = m[2].trim(); m[1].replace(/\[(\d+):(\d+(?:\.\d+)?)\]/g, (_x, a, b) => { out.push({ t: +a * 60 + parseFloat(b), text }); return ''; }); });
   return out.sort((a, b) => a.t - b.t);
@@ -46,7 +46,7 @@ const PLAYER_HTML = `<!doctype html><meta charset="utf-8"><title>SKMusic player<
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>
 var pl=null,ready=false,pend=null,want=null;
-function onYouTubeIframeAPIReady(){pl=new YT.Player('p',{width:'320',height:'180',playerVars:{autoplay:1,controls:0,disablekb:1,fs:0,iv_load_policy:3,rel:0,playsinline:1,origin:location.origin},events:{onReady:function(){ready=true;skplayer.event('ready');if(pend){pl.loadVideoById(pend.id,pend.t||0);if(pend.v!=null)pl.setVolume(pend.v);pend=null;}},onStateChange:function(e){skplayer.event('state',e.data);},onError:function(e){skplayer.event('error',e.data);}}});}
+function onYouTubeIframeAPIReady(){pl=new YT.Player('p',{width:'320',height:'180',playerVars:{autoplay:1,controls:0,disablekb:1,fs:0,iv_load_policy:3,rel:0,playsinline:1,origin:location.origin},events:{onReady:function(){ready=true;skplayer.event('ready');if(pend){pl.loadVideoById(pend.id,pend.t||0);if(pend.v!=null)pl.setVolume(pend.v);pend=null;}},onStateChange:function(e){skplayer.event('state',e.data);},onError:function(e){var v='';try{v=pl.getVideoData().video_id}catch(x){}skplayer.event('error',{c:e.data,v:v});}}});}
 window.skp={load:function(id,t,v){if(!ready){pend={id:id,t:t,v:v};return;}pl.loadVideoById(id,t||0);if(v!=null)pl.setVolume(v);},play:function(){ready&&pl.playVideo();},pause:function(){ready&&pl.pauseVideo();},seek:function(s){ready&&pl.seekTo(s,true);},vol:function(v){ready&&pl.setVolume(v);},stop:function(){ready&&pl.stopVideo();}};
 setInterval(function(){if(ready&&pl.getCurrentTime){skplayer.event('tick',{t:pl.getCurrentTime(),d:pl.getDuration(),s:pl.getPlayerState()});}},500);
 </script>`;
@@ -158,10 +158,22 @@ function create(ctx) {
     if (q.shuffle) { for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = idxs[i]; idxs[i] = idxs[j]; idxs[j] = t; } if (first != null) { const k = idxs.indexOf(first); if (k > 0) { idxs.splice(k, 1); idxs.unshift(first); } } }
     q.order = idxs;
   }
+  let playTok = 0, skipRun = 0;
   async function playIndex(i, startAt) {
     if (i < 0 || i >= q.list.length) return { ok: false };
-    q.idx = i; const t = q.list[i]; P.track = t; P.t = startAt || 0; P.d = t.dur || 0; P.playing = true; P.buffering = true; P.loaded = true; lastErr = '';
-    await ensurePlayer(); pcall('skp.load(' + esc(t.id) + ',' + (startAt || 0) + ',' + P.vol + ')'); emit(true); noteHistory(t); return { ok: true };
+    const tok = ++playTok; q.idx = i; let t = q.list[i]; P.track = t; P.t = startAt || 0; P.d = t.dur || 0; P.loaded = true; lastErr = '';
+    if (ym.isPending(t)) {   // a catalog song: show it now, stop the old one, then find the right YouTube version
+      P.playing = false; P.buffering = true; pcall('skp.pause()'); emit(true);
+      let r = null; try { r = await ym.resolve(t); } catch {}
+      if (tok !== playTok) return { ok: true, stale: true };
+      if (!r) { lastErr = 'Could not find a playable version of \u201C' + t.title + '\u201D.'; if (++skipRun > 5) { skipRun = 0; P.playing = false; P.buffering = false; lastErr = 'Several songs in a row could not be found. Check your internet.'; emit(true); return { ok: false, error: lastErr }; } emit(true); return next(true); }
+      Object.assign(t, cleanTrack(r), { dz: t.dz, aid: t.aid }); q.list[i] = t; P.track = t; P.d = t.dur || 0;
+    }
+    P.playing = true; P.buffering = true; P.loadAt = Date.now(); P.loadT = startAt || 0;
+    await ensurePlayer(); if (tok !== playTok) return { ok: true, stale: true };
+    pcall('skp.load(' + esc(t.id) + ',' + (startAt || 0) + ',' + P.vol + ')'); emit(true); noteHistory(t);
+    q.list.slice(i + 1, i + 3).forEach(n => { if (ym.isPending(n)) ym.match(n).catch(() => {}); });   // find the next songs now so they start instantly
+    return { ok: true };
   }
   function noteHistory(t) {   // count it as played once it has been on for a few seconds, and keep the cloud copy up to date
     clearTimeout(histT); if (!tok) return; histT = setTimeout(() => { if (!P.track || P.track.id !== t.id) return; mutate(d => { d.history = [t].concat(d.history.filter(x => x.id !== t.id)).slice(0, 50); d.counts[t.id] = (d.counts[t.id] || 0) + 1; }).catch(() => {}); }, 6000);
@@ -188,12 +200,53 @@ function create(ctx) {
   function stop() { P.playing = false; P.track = null; P.t = 0; P.d = 0; q.list = []; q.idx = -1; q.order = []; radioName = ''; pcall('skp.stop()'); emit(true); return { ok: true }; }
   function onPlayerEvent(n, d) {
     if (n === 'ready') { playerReady = true; return; }
-    if (n === 'tick') { if (d && d.s === 1) { P.t = d.t || 0; if (d.d) P.d = d.d; P.buffering = false; if (!P.playing) { P.playing = true; } P.errors = 0; } else if (d && d.s === 2 && P.playing && P.loaded) { /* paused by the player itself */ P.playing = false; } emit(false); return; }
+    if (n === 'tick') { if (d && d.s === 1 && P.loadAt && Date.now() - P.loadAt < 1800 && (d.t || 0) > (P.loadT || 0) + 3) return;   /* old song's time */
+      if (d && d.s === 1) { skipRun = 0; P.t = d.t || 0; if (d.d) P.d = d.d; P.buffering = false; if (!P.playing) { P.playing = true; } P.errors = 0; } else if (d && d.s === 2 && P.playing && P.loaded) { /* paused by the player itself */ P.playing = false; } emit(false); return; }
     if (n === 'state') { P.state = d; if (d === 0) next(true); else if (d === 1) { P.playing = true; P.buffering = false; emit(true); } else if (d === 3) P.buffering = true; return; }
-    if (n === 'error') {   // video cannot be embedded / was removed: move on, and give up if it keeps happening
-      P.errors++; lastErr = 'Skipped a song that cannot be played here.'; if (P.errors >= 4) { P.playing = false; lastErr = 'Several songs in a row would not play. Check your internet.'; emit(true); return; } next(true); emit(true);
+    if (n === 'error') {
+      const code = d && typeof d === 'object' ? d.c : d, vid = d && typeof d === 'object' ? d.v : '', t = P.track;
+      if (!t) return;
+      if (vid && vid !== t.id) return;   /* a late error from the PREVIOUS video: it says nothing about the song that is loading now */
+      // 100/101/150 = removed or embedding blocked. Anything else is a hiccup: reload the same video once instead of swapping the song.
+      const blocked = code === 100 || code === 101 || code === 150;
+      if (!blocked && !t._retried) { t._retried = true; const tok = playTok; setTimeout(() => { if (tok === playTok && P.track === t) { P.loadAt = Date.now(); P.loadT = 0; pcall('skp.load(' + esc(t.id) + ',0,' + P.vol + ')'); } }, 600); return; }
+      const give = () => { P.errors++; lastErr = 'Skipped \u201C' + t.title + '\u201D: it cannot be played here.'; if (P.errors >= 4) { P.playing = false; lastErr = 'Several songs in a row would not play. Check your internet.'; emit(true); return; } next(true); emit(true); };
+      if (blocked && t.title && t.artist && (t._fail = t._fail || []).length < 1) {
+        t._fail.push(t.id); const tok = playTok;
+        // only another version of the SAME song is acceptable, never a loose guess
+        ym.match({ title: t.title, artist: t.artist, dur: t.dur || 0, skip: t._fail.slice(), min: 9 }).then(m => { if (tok !== playTok) return; if (m) { t.id = m.id; P.loadAt = Date.now(); P.loadT = 0; lastErr = ''; pcall('skp.load(' + esc(t.id) + ',0,' + P.vol + ')'); emit(true); } else give(); }).catch(() => { if (tok === playTok) give(); });
+        return;
+      }
+      give();
     }
   }
+
+  // ---------- library search, suggestions, links ----------
+  const siteUrl = () => String((ctx.siteUrl && ctx.siteUrl()) || 'https://sksmpchat.netlify.app').replace(/\/+$/, '');
+  async function libSearch(qs) {
+    const l = await load(); if (!l.ok) return l; const words = String(qs || '').toLowerCase().split(/\s+/).filter(Boolean); if (!words.length) return { ok: true, songs: [], playlists: [] };
+    const seen = new Set(), songs = []; [].concat(lib.loved || [], ...(lib.playlists || []).map(p => p.tracks || [])).forEach(t => { if (!t || !t.id || seen.has(t.id)) return; const h = (t.title + ' ' + t.artist).toLowerCase(); if (words.every(w => h.indexOf(w) > -1)) { seen.add(t.id); songs.push(t); } });
+    return { ok: true, songs: songs.slice(0, 300), playlists: (lib.playlists || []).filter(p => words.every(w => String(p.name).toLowerCase().indexOf(w) > -1)).slice(0, 6).map(p => ({ id: p.id, name: p.name, count: (p.tracks || []).length, cover: p.cover || ((p.tracks || [])[0] || {}).thumb || '' })) };
+  }
+  async function suggestFor(id) { const l = await load(); if (!l.ok) return l; const tr = id === 'loved' ? (lib.loved || []) : ((lib.playlists || []).find(p => p.id === id) || {}).tracks || []; if (!tr.length) return { ok: true, items: [] }; return ym.suggest(tr); }
+  async function sharePlaylist(id) {
+    const l = await load(); if (!l.ok) return l; const isL = id === 'loved', pl = isL ? { name: 'Liked Songs', tracks: lib.loved || [], shareId: lib.shareLoved } : (lib.playlists || []).find(p => p.id === id);
+    if (!pl || !(pl.tracks || []).length) return { ok: false, error: 'Add some songs first.' };
+    let sid = pl.shareId; if (!sid) { sid = (user + '-' + uid()).toLowerCase().replace(/[^a-z0-9-]/g, ''); await mutate(d => { if (isL) d.shareLoved = sid; else { const p = d.playlists.find(x => x.id === id); if (p) p.shareId = sid; } }); }
+    const doc = { owner: user, name: pl.name, count: pl.tracks.length, cover: pl.cover || (pl.tracks[0] && pl.tracks[0].thumb) || '', updated: Date.now(), tracks: pl.tracks.slice(0, 150).map(t => ({ id: t.id, title: t.title, artist: t.artist, thumb: t.thumb || '', dur: t.dur || 0 })) };
+    const r = await doFetch('https://firestore.googleapis.com/v1/projects/' + FB.project + '/databases/(default)/documents/shared/' + sid, { method: 'PATCH', headers: { Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: fieldsOf(doc) }) });
+    if (!r.ok) return { ok: false, error: 'Could not create the link.' }; return { ok: true, url: siteUrl() + '/playlist/' + sid };
+  }
+  async function openLink(url) {
+    const m = String(url || '').match(/\/(song|artist|playlist)\/([^/?#]+)/i); if (!m) return { ok: false, error: 'That is not an SKMusic link.' }; const kind = m[1].toLowerCase(), id = decodeURIComponent(m[2]);
+    if (kind === 'artist') { const r = await ym.artist(id); return r.ok ? Object.assign({ kind }, r) : r; }
+    if (kind === 'song') {
+      if (/^yt-/.test(id)) { const vid = id.slice(3).replace(/[^\w-]/g, ''); try { const r = await doFetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + vid)); const j = await r.json(); return { ok: true, kind, track: cleanTrack({ id: vid, title: j.title || 'Shared song', artist: String(j.author_name || '').replace(/\s*-\s*Topic$/i, ''), thumb: j.thumbnail_url }) }; } catch { return { ok: false, error: 'Could not open that song.' }; } }
+      const r = await ym.trackInfo(id); return r.ok ? { ok: true, kind, track: r.track } : r;
+    }
+    try { const r = await doFetch('https://firestore.googleapis.com/v1/projects/' + FB.project + '/databases/(default)/documents/shared/' + encodeURIComponent(id.replace(/[^a-z0-9-]/gi, '')), { headers: tok ? { Authorization: 'Bearer ' + await token() } : {} }); if (!r.ok) return { ok: false, error: 'That playlist is not shared anymore.' }; const j = await r.json(), d = objOf(j.fields); return { ok: true, kind, playlist: { name: d.name, owner: d.owner, cover: d.cover, tracks: (d.tracks || []).map(cleanTrack).filter(Boolean) } }; } catch { return { ok: false, error: 'Could not open that playlist.' }; }
+  }
+  async function saveCopy(name, tracks) { const l = await load(); if (!l.ok) return l; const tr = (tracks || []).map(cleanTrack).filter(Boolean); if (!tr.length) return { ok: false, error: 'Nothing to save.' }; return mutate(d => { d.playlists.push({ id: 'pl_' + uid(), name: String(name || 'Shared playlist').slice(0, 60), tracks: tr, created: Date.now() }); }); }
 
   // ---------- radio / mixes ----------
   const shuffleArr = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -229,7 +282,7 @@ function create(ctx) {
 
   async function run(n, a) {
     a = a || {};
-    if (/^mus(Play|PlayNext|AddQueue|Love|NewPlaylist|AddTo|Similar)$/.test(n)) {   // songs picked from search results are matched to a real video first
+    if (/^mus(Love|NewPlaylist|AddTo|Similar)$/.test(n)) {   // songs picked from search results are matched to a real video first
       try {
         if (a.track && ym.isPending(a.track)) { const r = await need(a.track); if (!r) return { ok: false, error: 'Could not find a good version of that song on YouTube.' }; a = Object.assign({}, a, { track: r }); }
         if (a.queue && a.queue.length) { const i = Math.max(0, Math.min(a.queue.length - 1, +a.start || 0)); if (ym.isPending(a.queue[i])) { const r = await need(a.queue[i]); if (!r) return { ok: false, error: 'Could not find a good version of that song on YouTube.' }; const qq = a.queue.slice(); qq[i] = r; a = Object.assign({}, a, { queue: qq }); } }
@@ -237,7 +290,12 @@ function create(ctx) {
     }
     switch (n) {
       case 'musState': return pub();
-      case 'musCatalog': return ym.catalog(a.q, a.limit);
+      case 'musCatalog': { const r = await ym.catalog(a.q, a.limit); if (r.ok) r.items.slice(0, 3).forEach(t => ym.match(t).catch(() => {})); return r; }
+      case 'musPrefetch': { if (a.track && ym.isPending(a.track)) ym.match(a.track).catch(() => {}); return { ok: true }; }
+      case 'musSite': return { ok: true, url: siteUrl() };
+      case 'musCatalogArtists': return ym.catalogArtists(a.q); case 'musArtist': return ym.artist(a.id); case 'musTrackInfo': return ym.trackInfo(a.id);
+      case 'musLibSearch': return libSearch(a.q); case 'musSuggest': return suggestFor(a.id); case 'musShare': return sharePlaylist(a.id);
+      case 'musOpenLink': return openLink(a.url); case 'musSaveCopy': return saveCopy(a.name, a.tracks);
       case 'musResolve': { const r = await need(a.track); return r ? { ok: true, track: r } : { ok: false, error: 'Could not find a good version of that song on YouTube.' }; }
       case 'musNewFolder': return lib_.newFolder(a.name); case 'musRenameFolder': return lib_.renameFolder(a.id, a.name);
       case 'musDeleteFolder': return lib_.deleteFolder(a.id); case 'musMoveToFolder': return lib_.moveToFolder(a.id, a.folder);
