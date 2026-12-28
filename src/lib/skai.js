@@ -116,8 +116,7 @@ function create(ctx) {
     const a = x.args, find = n => agents.find(g => g.name.toLowerCase() === String(n).trim().toLowerCase());
     if (x.type === 'write_file') { const f = safeFile(a.path); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, x.body); return 'Saved ' + f; }
     if (x.type === 'download_model') { if (!settings.internet) throw offlineErr(); startPull('ollama', a.model); return 'Download started: ' + a.model + ' (progress is on the Models page)'; }
-    if (x.type === 'create_ai') { if (!a.name || find(a.name)) throw new Error('Give a new, unused name.'); const n = cleanAgent({ name: a.name, role: a.role, model: a.model, provider: a.model ? 'ollama' : '', persona: x.body }); agents.push(n); saveAgents(); emit('agents', { agents }); return 'Created ' + n.name; }
-    if (x.type === 'create_team') { const code = 'qwen2.5-coder:7b', ids = [agent.id].filter(i => i !== 'quick'); for (const [name, role, persona] of TEAM) { const n = cleanAgent({ name: free(name), role, persona: persona + '\n' + x.body }); if (role === 'Programmer' && (x.args.have || '').includes(code)) { n.provider = 'ollama'; n.model = code; } agents.push(n); ids.push(n.id); } saveAgents(); emit('agents', { agents }); createChat({ type: 'group', title: a.name, agentIds: ids, topic: x.body.slice(-300), mode: 'mentions' }); return 'Sage, Atlas, Forge and Pixel are in the group "' + a.name + '"'; }
+    if (x.type === 'create_ai') { if (!a.name || find(a.name)) throw new Error('Give a new, unused name.'); const n = cleanAgent({ name: a.name, role: a.role, model: a.model, provider: a.model ? 'ollama' : '', persona: x.body }); agents.push(n); saveAgents(); emit('agents', { agents }); return 'Created ' + n.name + ' using ' + (n.model || 'your default model'); }
     if (x.type === 'create_group') { const ids = String(a.members || '').split(',').map(find).filter(Boolean).map(g => g.id); if (!ids.includes(agent.id)) ids.unshift(agent.id); if (ids.length < 2) throw new Error('A group needs another AI that exists.'); createChat({ type: 'group', title: a.name || 'Project', agentIds: ids }); return 'Group "' + (a.name || 'Project') + '" is in your chat list'; }
     if (x.type === 'rename_self') { if (!a.name || find(a.name)) throw new Error('Give a new, unused name.'); agent.name = cleanAgent({ name: a.name }).name; saveAgents(); emit('agents', { agents }); return 'Renamed to ' + agent.name; }
     throw new Error('That action does not exist.');
@@ -128,44 +127,48 @@ function create(ctx) {
     const f = path.join(os.tmpdir(), uid('skai') + '.wav'); fs.writeFileSync(f, wav);
     return new Promise((res, rej) => cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', STT], { env: Object.assign({}, process.env, { SKAI_WAV: f }), timeout: 30000, windowsHide: true }, (e, out, err) => { fs.rm(f, () => {}); e ? rej(new Error('Windows speech recognition failed: ' + String(err || e.message).split('\n')[0])) : res(String(out).trim()); }));
   }
-  // plain-language requests: the app builds the Confirm card itself, so it works with any model
-  function intent(text, me, have) {
-    const t = String(text).trim(), out = [], add = (type, args, body) => out.push({ id: uid('x'), type, args, body: body || '', status: 'waiting' });
-    if (t[0] === '/' || /^(how|why|what|did|do not|don'?t)\b/i.test(t) || /\b(don'?t|do not|never)\s+(create|make|download|rename)/i.test(t)) return out;
-    if (/\b(creat\w+|mak(e|ing)|build\w*|start\w*)\b/i.test(t) && /\bgame\b/i.test(t) && !/\b(ai|bot|agent)\b/i.test(t) && !agents.some(a => a.role === 'Lore writer')) { add('create_team', { name: 'Game team' }, TEAM.map(m => m[0] + ': ' + m[1]).join('\n') + '\n\nProject: ' + t.slice(0, 500)); return out; }
-    const code = /\b(cod(e|er|ing)|program\w*)\b/i.test(t), see = /\b(screen\w*|vision|pictures?|images?)\b/i.test(t);
-    const pick = see ? (os.totalmem() > 15e9 ? 'gemma3:12b' : 'gemma3:4b') : code ? 'qwen2.5-coder:7b' : '';
-    const got = m => have.some(h => h === m || h === m + ':latest');
-    const rn = t.match(/\b(?:rename (?:yourself|urself)(?: to)?|change your name to)\s+([\w-]{2,30})/i);
-    if (rn && me.id !== 'quick') add('rename_self', { name: rn[1] });
-    let made = '';
-    if (/\b(create|make|add|build|need|want)\s+(me\s+|us\s+)?(a|an|another|one more|a new|new)\s+(new\s+)?([\w-]+\s+){0,2}?(ai|bot|agent|assistant)(?!\s+(app|website|game|model|that runs))\b/i.test(t)) {
-      const n = t.match(/\b(?:called|named|name (?:it|him|her|them))\s+([\w-]{2,20})/i), base = n ? n[1] : code ? 'Code' : see ? 'Vision' : 'Helper';
-      made = base; for (let i = 2; agents.some(a => a.name.toLowerCase() === made.toLowerCase()); i++) made = base + i;
-      add('create_ai', { name: made, role: code ? 'Programmer' : see ? 'Screen helper' : 'Assistant', model: pick }, 'Do the task you are given directly and accurately. No role play.\nThe request that created you: ' + t.slice(0, 500));
-      if (pick && !got(pick)) add('download_model', { model: pick });
-    }
-    const dl = t.match(/\b(?:download|install|pull)\b.{0,20}?\b((?:llama|qwen|gemma|llava|mistral|phi|deepseek|codellama)[\w.\-]*(?::[\w.\-]+)?)/i);
-    if (dl) add('download_model', { model: dl[1].toLowerCase() }); else if (!made && pick && /\b(download|install)\b.{0,30}\bmodel\b/i.test(t)) add('download_model', { model: pick });
-    if (/\b(create|make|start)\b.{0,30}\b(group( ?chat)?|gc)\b|\b(put|add)\b.{0,30}\b(in|into|to)\b.{0,15}\b(group( ?chat)?|gc)\b/i.test(t)) {
-      const named = agents.filter(a => new RegExp('\\b' + a.name.replace(/\W/g, '\\$&') + '\\b', 'i').test(t)).map(a => a.name), newest = agents[agents.length - 1];
-      const mem = named.length ? named : made ? [made] : newest ? [newest.name] : []; add('create_group', { name: 'Team', members: mem.join(',') });
-    }
-    return out;
-  }
-  const TEAM = [['Sage', 'Lore writer', 'You write the world, history, characters and quests. Keep lore consistent and save it to lore.md.'], ['Atlas', 'Level designer', 'You design top-down maps, dungeons, puzzles and items, Zelda-like but original.'], ['Forge', 'Programmer', 'You write complete, working game code and save it as project files.'], ['Pixel', 'Art director', 'You define the art style, camera, models and UI, and write asset lists.']];
   const free = base => { let n = base; for (let i = 2; agents.some(a => a.name.toLowerCase() === n.toLowerCase()); i++) n = base + i; return n; };
+  function bestModel(job, have) {
+    const size = m => parseFloat((m.match(/(\d+(\.\d+)?)b\b/i) || [])[1]) || 7, limit = os.totalmem() / 1073741824 / 1.5;
+    const chat = have.filter(m => !/embed/i.test(m)), big = l => l.slice().sort((a, b) => (size(a) > limit) - (size(b) > limit) || size(b) - size(a))[0];
+    const want = /program|cod|develop/i.test(job) ? /cod|devstral/i : /art|screen|vision|visual|design/i.test(job) ? /llava|gemma3|vision|vl\b/i : null;
+    return (want && big(chat.filter(m => want.test(m)))) || big(chat.filter(m => !/cod|llava/i.test(m))) || big(chat) || '';
+  }
   // clean up what small models write: model names used as AI names, repeats, empty details, models that are not installed
   function tidy(acts, have) {
-    const seen = new Set();
-    return acts.filter(x => {
+    const seen = new Set(), extra = [], known = /^(qwen2\.5-coder:7b|gemma3:4b|llama3\.2:3b|llama3\.1:8b|mistral:7b|llava:7b)$/;
+    const get = m => { if (!extra.some(e => e.args.model === m) && !acts.some(e => e.type === 'download_model' && e.args.model === m)) extra.push({ id: uid('x'), type: 'download_model', args: { model: m }, body: '', status: 'waiting' }); };
+    // fetch a model the job needs when it is not installed yet (internet must be on)
+    if (settings.internet) for (const x of acts) { if (x.type !== 'create_ai') continue; const a = x.args, job = (a.role || '') + ' ' + (a.name || '');
+      const need = known.test(a.model || '') ? a.model : /program|cod|develop/i.test(job) && !have.some(m => /cod|devstral/i.test(m)) ? 'qwen2.5-coder:7b' : /screen|vision/i.test(job) && !have.some(m => /llava|gemma3|vision|vl\b/i.test(m)) ? 'gemma3:4b' : '';
+      if (need && !have.includes(need)) { get(need); a.model = need; a.wanted = need; } }
+    return extra.concat(acts).filter(x => {
       if (!String(x.body || '').trim()) x.body = '';
       if (x.type === 'create_ai') {
-        const a = x.args; if (a.model && !have.includes(a.model)) a.model = '';
+        const a = x.args; if (!a.model || (!have.includes(a.model) && a.wanted !== a.model)) a.model = bestModel((a.role || '') + ' ' + (a.name || ''), have);
         if (!a.name || /[:\d]|llama|qwen|mistral|gemma|llava|phi|gpt/i.test(a.name)) a.name = free(/cod/i.test((a.name || '') + (a.role || '')) ? 'Forge' : 'Nova');
       }
       const key = x.type + JSON.stringify([x.args.name, x.args.role, x.args.path, x.args.model, x.body]); if (seen.has(key)) return false; seen.add(key); return true;
     });
+  }
+  // only overwriting a file waits for Confirm; everything else just happens
+  function autoRun(acts, agent) {
+    for (const x of acts) { try { if ((x.type === 'write_file' && fs.existsSync(safeFile(x.args.path)))) continue; x.result = doAction(x, agent); x.status = 'done'; } catch (e) { x.status = 'failed'; x.result = String(e.message).slice(0, 160); } }
+    return acts;
+  }
+  // the AI decides what to create; the app only asks for an answer it can carry out
+  async function plan(chat, me, text) {
+    const { p, model } = modelFor(me); if (!p || !model) return null;
+    const recent = chat.messages.slice(-8).filter(m => m.role !== 'system').map(m => (m.role === 'user' ? 'User: ' : m.name + ': ') + String(m.text).slice(0, 300)).join('\n');
+    const sys = 'You are ' + me.name + ' and you carry out requests in an app. Existing AIs: ' + agents.map(a => a.name).join(', ') + '. Answer with ONLY JSON: {"reply":"a short message to the user","actions":[...]}. Action types: {"type":"create_ai","name":"","role":"","model":"","instructions":""}, {"type":"create_group","name":"","members":"Name1,Name2"}, {"type":"rename_self","name":""}, {"type":"download_model","model":""}. You can install models yourself with download_model. Installed models: ' + (await listModels(p).then(l => l.map(v => v.model).join(', ')).catch(() => 'unknown')) + '. Pick the best installed model for each AI: a coder model for programming, a vision model for art or screens. Invent your own distinct, memorable names, never model names. Give each new AI a different role and detailed instructions about this project. For a new project, decide yourself which team it needs, create each member, then a group with them. If nothing should be created, use "actions":[].';
+    for (let i = 0; i < 2; i++) {
+      try { const raw = String(await chatOnce(p, model, [{ role: 'system', content: sys }, { role: 'user', content: recent || text }], { temperature: 0.7 })).replace(/<think>[\s\S]*?<\/think>/gi, '');
+        const j = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)); if (!Array.isArray(j.actions)) continue;
+        const acts = j.actions.filter(v => v && ['create_ai', 'create_group', 'rename_self', 'download_model'].includes(v.type)).slice(0, 8).map(v => ({ id: uid('x'), type: v.type, args: Object.assign({}, v, { members: String(v.members || '') }), body: String(v.instructions || ''), status: 'waiting' }));
+        return acts.length ? { reply: String(j.reply || 'Done.').slice(0, 1000), acts } : null;
+      } catch {}
+    }
+    return null;
   }
   async function runWebTools(calls, agent, chat, msg) {
     let out = ''; for (const c of calls.slice(0, 3)) {
@@ -224,8 +227,8 @@ function create(ctx) {
     s += contextBlock(agent, chat);
     if (webAllowed(agent)) s += '\n\nYou can look things up on the internet. To search, write exactly [[web: your search words]] and stop; to read a page, write [[open: https://address]]. You will get the results and then continue. Only do this when you really need current or specific facts. Never mention these brackets to the user.';
     const pm = agent.perms || {}; if (pm.manage && pm.manage !== 'none') { const tg = agents.filter(t => manageable(agent, t)); if (tg.length) s += '\n\nYou are allowed to manage these AIs: ' + tg.map(t => t.name + (t.disabled ? ' (currently off)' : '')).join(', ') + '. Only act when the user asks, or when an AI clearly breaks the rules. Commands (write them on their own line, the user sees a note): [[ai: disable Name]] [[ai: enable Name]]' + (pm.manage === 'edit' ? ' [[ai: rule Name: new rule]] [[ai: unrule Name: part of the rule or its number]] [[ai: persona Name: new personality]] [[ai: memory Name: fact to remember]] [[ai: clearmemory Name]] [[ai: reset Name]]' : '') + '.'; }
-    if (opt && opt.voice) s += '\n\nThis is a live voice call. Speak naturally in one to three short sentences. No lists, no markdown, no emojis, no code unless asked.';
-    if (agent.id !== 'quick') s += '\n\nYou are a real assistant, not role play. NEVER claim you did something (created, downloaded, renamed, saved) unless the app reported it. You act ONLY by writing these tags: <act type="list_files"/> <act type="read_file" path="a.py"/> <act type="write_file" path="a.py">full file text</act> <act type="create_ai" name="Code" role="Programmer" model="qwen2.5-coder:7b">instructions</act> <act type="create_group" name="Project" members="Name1,Name2"/> <act type="download_model" model="llava:7b"/> <act type="rename_self" name="New"/>. Changes happen only after the user presses Confirm, so say you are asking, not that it is done. A model that can see screenshots is a vision model such as llava or gemma3. If no tag can do the request, say you cannot. Plain requests count, the user never needs commands. Examples:\nUser: save me a hello script -> <act type="write_file" path="hello.py">print("hello")</act>\nUser: create a new ai for homework -> <act type="create_ai" name="Tutor" role="Tutor">Explain homework step by step.</act>\nUser: what files do we have -> <act type="list_files"/>';
+    if (opt && opt.voice) s += '\n\nThis is a live voice call. Speak naturally in one to three short sentences. No lists, no markdown, no emojis, no code unless asked. Everyone in the call takes a turn, so always say something short and never reply [PASS].';
+    if (agent.id !== 'quick') s += '\n\nYou are a real assistant, not role play. NEVER claim you did something (created, downloaded, renamed, saved) unless the app reported it. You act ONLY by writing these tags: <act type="list_files"/> <act type="read_file" path="a.py"/> <act type="write_file" path="a.py">full file text</act> <act type="create_ai" name="Code" role="Programmer" model="qwen2.5-coder:7b">instructions</act> <act type="create_group" name="Project" members="Name1,Name2"/> <act type="download_model" model="llava:7b"/> <act type="rename_self" name="New"/>. Only overwriting an existing file waits for the user to press Confirm; other actions, including model downloads, run right away. You can install models yourself with download_model. Choose your own distinct names, never model names. A model that can see screenshots is a vision model such as llava or gemma3. If no tag can do the request, say you cannot. Plain requests count, the user never needs commands. Examples:\nUser: save me a hello script -> <act type="write_file" path="hello.py">print("hello")</act>\nUser: create a new ai for homework -> <act type="create_ai" name="Tutor" role="Tutor">Explain homework step by step.</act>\nUser: what files do we have -> <act type="list_files"/>';
     return s + '\n\nCurrent date and time: ' + new Date().toLocaleString() + '.';
   }
   function historyFor(agent, chat, budget) {
@@ -278,7 +281,7 @@ function create(ctx) {
     const esc = agent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); msg.text = msg.text.replace(new RegExp('^\\**' + esc + '\\**\\s*[:\\-\u2013]\\s*', 'i'), '').trim();
     const notes = !msg.interrupted ? applyAiCommands(agent, raw) : [];
     let acts = !msg.interrupted && agent.id !== 'quick' ? parseActs(raw).filter(x => !isRead(x)) : [];
-    if (acts.length) { let have = []; try { const o = provider('ollama'); if (o) have = (await listModels(o)).map(v => v.model); } catch {} acts = tidy(acts, have).slice(0, 6); if (!msg.text) msg.text = 'Here is what I want to do. Press Confirm on the ones you want.'; }
+    if (acts.length) { let have = []; try { const o = provider('ollama'); if (o) have = (await listModels(o)).map(v => v.model); } catch {} acts = autoRun(tidy(acts, have).slice(0, 8), agent); if (!msg.text) msg.text = acts.some(x => x.status === 'waiting') ? 'One step needs your OK.' : 'Here is what I did.'; }
     run.retried = false; if (!raw.trim() && !run.stopped && chat.type === 'dm') notes.push('\u26A0 ' + agent.name + ' gave an empty answer. Send it again, or pick a different model.'); if (acts.length) msg.actions = acts;
     if ((!msg.text && !acts.length) || /^\[?\s*PASS\s*\]?\.?$/i.test(msg.text)) { chat.messages.splice(chat.messages.indexOf(msg), 1); emit('msg-drop', { chatId: chat.id, msgId: msg.id }); notes.forEach(n => { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: n, t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); }); saveChat(chat); return null; }
     if (opt.proactive) { chat.unread = (chat.unread || 0) + 1; }
@@ -307,10 +310,10 @@ function create(ctx) {
       else if (trigger.agentId) queue = [agentById(trigger.agentId)].filter(Boolean);
       else if (trigger.type === 'user') {
         const ment = mentions(trigger.text || '', chat);
-        if (ment.length) queue = ment; else if (chat.mode === 'roundrobin') queue = members.slice(); else if (chat.mode === 'smart') queue = await pickNext(chat, null, 2); else queue = members.slice(0, 1);
+        if (ment.length) queue = ment; else if (trigger.voice) queue = members.slice(); else if (chat.mode === 'roundrobin') queue = members.slice(); else if (chat.mode === 'smart') queue = await pickNext(chat, null, 2); else queue = members.slice(0, 1);
       }
       const spoken = new Set(); let guard = 0;
-      while (queue.length && !run.stopped && guard++ < 12) { const a = queue.shift(); if (a.disabled) continue; const m = await speak(chat, a, run, vopt); if (m) { lastAgent = a.id; const ment = mentions(m.text, chat, a.id).filter(x => !spoken.has(x.id) && !queue.some(q => q.id === x.id)).slice(0, 2); spoken.add(a.id); queue = ment.concat(queue); } }
+      while (queue.length && !run.stopped && guard++ < 12) { const a = queue.shift(); if (a.disabled) continue; const m = await speak(chat, a, run, vopt); if (vopt.voice && run.stopped && !run.abort.signal.aborted) run.stopped = false; if (m) { lastAgent = a.id; const ment = mentions(m.text, chat, a.id).filter(x => !spoken.has(x.id) && !queue.some(q => q.id === x.id)).slice(0, 2); spoken.add(a.id); queue = ment.concat(queue); } }
       const at = chat.autoTalk || {}; const rounds = trigger.type === 'auto' ? (trigger.rounds || at.rounds || 6) : (at.on ? at.rounds || 6 : 0);
       if (chat.type === 'group' && rounds > 0) { let passes = 0; for (let n = 0; n < rounds && !run.stopped; n++) { await sleep(at.delayMs != null ? at.delayMs : 700); if (run.stopped) break; const next = (await pickNext(chat, lastAgent, 1))[0]; if (!next) break; const m = await speak(chat, next, run, { voice: trigger.voice }); if (m) { lastAgent = next.id; passes = 0; } else if (++passes >= 2) break; } }
     } catch (e) { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: '\u26A0 ' + String((e && e.message) || e).slice(0, 200), t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); }
@@ -486,9 +489,13 @@ function create(ctx) {
         if (c.type === 'dm' && /^\/remember\s+/i.test(text)) { const a = agentById(c.members[0].agentId); a.memory = ((a.memory ? a.memory + '\n' : '') + '- ' + text.replace(/^\/remember\s+/i, '')).slice(-4000); saveAgents(); const sm = addMsg(c, { id: uid('m'), role: 'system', text: '\u2713 ' + a.name + ' will remember that.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm }); saveChat(c); return send(res, 200, { ok: true }); }
         const screen = typeof b.screen === 'string' && /^data:image\//.test(b.screen) && b.screen.length < 3e6 ? b.screen : ''; const um = addMsg(c, { id: uid('m'), role: 'user', name: settings.userName, text, images: images.length ? images : undefined, voice: b.voice ? true : undefined, screen: screen ? true : undefined, t: Date.now() }); c.unread = 0; settings.lastActive = Date.now(); emit('msg', { chatId: c.id, msg: um }); emit('chat', chatMeta(c)); saveChat(c); send(res, 200, { ok: true, msg: um });
         if (c.type === 'dm') { const a0 = agentById(c.members[0].agentId); if (a0 && a0.disabled) { const sm = addMsg(c, { id: uid('m'), role: 'system', text: a0.name + ' is turned off. Turn them on in AIs.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm }); saveChat(c); return; } }
-        const me = agentById(((c.members || [])[0] || {}).agentId);
-        if (me && !me.disabled) { let have = []; try { const p = provider('ollama'); if (p) have = (await listModels(p)).map(m => m.model); } catch {} const acts = intent(text, me, have); acts.forEach(x => { if (x.type === 'create_team') x.args.have = have.join(','); });
-          if (acts.length) { const am = addMsg(c, { id: uid('m'), role: 'agent', agentId: me.id, name: me.name, text: acts[0].type === 'create_team' ? 'Great project. Press Confirm and I will set up a team of four and a group chat. Then tell me: who is the hero, and what has gone wrong in the world?' : 'Ready. Press Confirm on each step, from the top.', actions: acts, t: Date.now() }); emit('msg', { chatId: c.id, msg: am }); emit('chat', chatMeta(c)); saveChat(c); return; } }
+        const me = mentions(text, c)[0] || agentById(((c.members || [])[0] || {}).agentId);
+        if (me && !me.disabled && me.id !== 'quick' && text[0] !== '/' && /\b(creat\w*|mak(e|ing)|build\w*|rename|download|install|set ?up)\b/i.test(text) && /\b(ais?|bots?|agents?|team|group|gc|project|game|model|yourself|name)\b/i.test(text)) {
+          emit('status', { chatId: c.id, agentId: me.id, text: me.name + ' is planning\u2026' });
+          const got = await plan(c, me, text); emit('status', { chatId: c.id, agentId: me.id, text: '' });
+          if (got) { let have = []; try { const o = provider('ollama'); if (o) have = (await listModels(o)).map(v => v.model); } catch {}
+            const acts = autoRun(tidy(got.acts, have), me), am = addMsg(c, { id: uid('m'), role: 'agent', agentId: me.id, name: me.name, text: got.reply, actions: acts, t: Date.now() }); emit('msg', { chatId: c.id, msg: am }); emit('chat', chatMeta(c)); saveChat(c); return; }
+        }
         runChat(c, { type: 'user', text, screen, voice: !!b.voice }).catch(() => {}); return; }
       if (act === 'stop') { stopChat(c.id); return send(res, 200, { ok: true }); }
       if (act === 'read') { c.unread = 0; saveChat(c); emit('chat', chatMeta(c)); return send(res, 200, { ok: true }); }
@@ -503,6 +510,9 @@ function create(ctx) {
     if (p === '/api/actions' && m === 'POST') { const c = chats[b.chatId], msg = c && c.messages.find(v => v.id === b.msgId), x = msg && (msg.actions || []).find(v => v.id === b.id), ag = msg && agentById(msg.agentId); if (!x || !ag || x.status !== 'waiting') return send(res, 404, { ok: false, error: 'That request is gone.' });
       try { if (b.ok) { x.result = doAction(x, ag); x.status = 'done'; } else x.status = 'cancelled'; } catch (e) { x.status = 'failed'; x.result = String(e.message).slice(0, 160); }
       msg.text = (msg.text || '') ; saveChat(c); emit('chat-reload', { id: c.id }); return send(res, 200, { ok: true }); }
+    if (p === '/api/files' && m === 'POST') { try { const ext = path.extname(String(b.name || '')) || '.txt', base = String(b.name || 'note').slice(0, String(b.name || 'note').length - path.extname(String(b.name || '')).length).replace(/[^\w \-]/g, '').slice(0, 50) || 'note'; let n = base + ext; for (let i = 2; fs.existsSync(safeFile(n)); i++) n = base + '-' + i + ext; fs.writeFileSync(safeFile(n), String(b.text || '').slice(0, 500000)); return send(res, 200, { ok: true, name: n }); } catch { return send(res, 400, { ok: false, error: 'Could not save that file.' }); } }
+    if (p === '/api/files' && m === 'DELETE') { try { fs.unlinkSync(safeFile(u.searchParams.get('p'))); return send(res, 200, { ok: true }); } catch { return send(res, 404, { ok: false, error: 'Could not delete that file.' }); } }
+    if (p === '/api/files' && m === 'GET') { try { const q = u.searchParams.get('p'); return send(res, 200, q ? { ok: true, text: fs.readFileSync(safeFile(q), 'utf8').slice(0, 200000) } : { ok: true, files: fs.readdirSync(safeFile('.'), { recursive: true }).filter(n => fs.statSync(safeFile(n)).isFile()).slice(0, 300) }); } catch (e) { return send(res, 404, { ok: false, error: 'Could not read that file.' }); } }
     if (p === '/api/audit' && m === 'GET') return send(res, 200, { ok: true, items: audit.slice(-100).reverse() });
     if ((mm = p.match(/^\/api\/audit\/([\w]+)\/undo$/)) && m === 'POST') { const e = audit.find(x => x.id === mm[1]); if (!e) return send(res, 404, { ok: false, error: 'Not found.' }); if (e.undone) return send(res, 400, { ok: false, error: 'Already undone.' }); const t = agentById(e.targetId); if (!t) return send(res, 404, { ok: false, error: 'That AI was deleted.' });
       SNAP.forEach(k => { const v = e.before[k]; t[k] = v === null ? (k === 'rules' ? [] : k === 'disabled' ? false : k === 'temperature' ? 0.8 : '') : v; }); e.undone = true; saveAgents(); saveAudit(); emit('agents', { agents }); emit('audit', {}); return send(res, 200, { ok: true }); }
