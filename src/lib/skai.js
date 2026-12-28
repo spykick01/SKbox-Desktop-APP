@@ -92,7 +92,7 @@ function create(ctx) {
 
   // ---------- tools an AI can use (only when you allow it) ----------
   const reWeb = /\[\[(web|open):\s*([^\]]+?)\s*\]\]/gi, reAi = /\[\[ai:\s*([a-z]+)\s+([^:\]\n]+?)\s*(?::\s*([^\]]*?))?\s*\]\]/gi;
-  const visibleOf = raw => raw.replace(reAct, '').replace(/<act\b[\s\S]*$/i, '').replace(/<a?c?t?$/i, '').replace(/\[\[[\s\S]*?\]\]/g, '').replace(/\[\[[\s\S]*$/, '').replace(/\[$/, '');
+  const visibleOf = raw => raw.replace(/^\s*\(app:.*$/gim, '').replace(reAct, '').replace(/<act\b[\s\S]*$/i, '').replace(/<a?c?t?$/i, '').replace(/\[\[[\s\S]*?\]\]/g, '').replace(/\[\[[\s\S]*$/, '').replace(/\[$/, '');
   const htmlToText = h => String(h || '').replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
   async function webSearch(q) {
     let out = []; try { const r = await outbound('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q), { headers: { 'user-agent': UA } }, 9000); const html = await r.text(); const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="result__snippet"[^>]*>([\s\S]*?)<\/a>)?/gi; let m;
@@ -114,7 +114,7 @@ function create(ctx) {
   const readTool = x => { try { if (x.type === 'list_files') return 'Project files:\n' + (fs.readdirSync(safeFile(x.args.path), { recursive: true }).slice(0, 200).join('\n') || '(empty)') + '\n\n'; return 'File ' + x.args.path + ':\n' + fs.readFileSync(safeFile(x.args.path), 'utf8').slice(0, 12000) + '\n\n'; } catch (e) { return 'File error: ' + e.message + '\n\n'; } };
   function doAction(x, agent) {
     const a = x.args, find = n => agents.find(g => g.name.toLowerCase() === String(n).trim().toLowerCase());
-    if (x.type === 'write_file') { const f = safeFile(a.path); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, x.body); return 'Saved ' + f; }
+    if (x.type === 'write_file') { if (/\.(png|jpe?g|gif|webp|mp3|wav|mp4|glb|fbx|obj|exe)$/i.test(a.path)) throw new Error('AIs can only write text and code. No picture, sound or model file was made.'); const f = safeFile(a.path); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, x.body); return 'Saved ' + f; }
     if (x.type === 'download_model') { if (!settings.internet) throw offlineErr(); startPull('ollama', a.model); return 'Download started: ' + a.model + ' (progress is on the Models page)'; }
     if (x.type === 'create_ai') { if (!a.name || find(a.name)) throw new Error('Give a new, unused name.'); const n = cleanAgent({ name: a.name, role: a.role, model: a.model, provider: a.model ? 'ollama' : '', persona: x.body }); agents.push(n); saveAgents(); emit('agents', { agents }); return 'Created ' + n.name + ' using ' + (n.model || 'your default model'); }
     if (x.type === 'create_group') { const ids = String(a.members || '').split(',').map(find).filter(Boolean).map(g => g.id); if (!ids.includes(agent.id)) ids.unshift(agent.id); if (ids.length < 2) throw new Error('A group needs another AI that exists.'); createChat({ type: 'group', title: a.name || 'Project', agentIds: ids }); return 'Group "' + (a.name || 'Project') + '" is in your chat list'; }
@@ -153,7 +153,9 @@ function create(ctx) {
   }
   // only overwriting a file waits for Confirm; everything else just happens
   function autoRun(acts, agent) {
-    for (const x of acts) { try { if ((x.type === 'write_file' && fs.existsSync(safeFile(x.args.path)))) continue; x.result = doAction(x, agent); x.status = 'done'; } catch (e) { x.status = 'failed'; x.result = String(e.message).slice(0, 160); } }
+    const isMgr = agent.id === settings.managerId;
+    acts = acts.filter(x => x.type === 'write_file' || (isMgr && !(x.type === 'create_ai' && agents.some(a => a.name.toLowerCase() === String(x.args.name).toLowerCase())) && !(x.type === 'create_group' && Object.values(chats).some(c => c.type === 'group' && c.title === (x.args.name || 'Project'))) && !(x.type === 'rename_self')));
+    for (const x of acts) { try { if (x.type === 'download_model' || (x.type === 'write_file' && fs.existsSync(safeFile(x.args.path)))) continue; x.result = doAction(x, agent); x.status = 'done'; } catch (e) { x.status = 'failed'; x.result = String(e.message).slice(0, 160); } }
     return acts;
   }
   // the AI decides what to create; the app only asks for an answer it can carry out
@@ -219,6 +221,7 @@ function create(ctx) {
       s += '\n\nReply only as ' + agent.name + ' with your own message. Never write other people\u2019s lines and do not begin with your name. Keep messages conversational and fairly short unless asked for more. Use @Name to address someone directly. If you have nothing useful to add right now, reply with exactly [PASS].';
     }
     s += '\n\nBackground: you run inside SKAI, a Lite app in SKBox (a controller-friendly game and app launcher) on ' + settings.userName + '\u2019s own computer. Models run locally through Ollama or LM Studio. SKAI has private chats, group chats, quick chats, voice calls, screen sharing (needs a vision model), a Models page and an internet on/off switch. The internet is currently ' + (settings.internet ? 'on' : 'off') + '. The user can type / to see preset commands.';
+    s += '\nHonesty: only an app result proves something happened. Never write lines starting with (app:. You cannot draw pictures, make sounds or 3D models, or run code. Do not praise work that does not exist. Disagree when the user or another AI is wrong. If asked to stop or be quiet, stop.';
     s += '\nHow to work: do the task asked, directly. Do not add small talk or invent a character. If something is unclear, ask one short question. If you do not know, say so. For code, give complete working code.';
     if ((settings.knowledge || []).length) s += '\n\nThings the user has taught all AIs:\n- ' + settings.knowledge.join('\n- ');
     if (chat.rules) s += '\n\nGroup rules (everyone follows these):\n' + chat.rules;
@@ -248,6 +251,19 @@ function create(ctx) {
 
   // ---------- one AI speaks ----------
   const runs = {};
+  // Monday: the ready-made manager
+  if (!agents.some(a => a.id === settings.managerId)) { let m = agents.find(a => /^monday/i.test(a.name)); if (!m) { m = cleanAgent({ name: 'Monday' }); agents.push(m); }
+    Object.assign(m, { name: 'Monday', role: 'Manager', persona: 'You are kind but honest. You never just agree: say what is wrong and what would be better. You are very direct with the other AIs: give each one short, specific tasks, check real files, and tell them when work is missing or fake.' }); settings.managerId = m.id; saveAgents(); saveSettings(); }
+  function protocol(c, text) {
+    const t = text.toLowerCase(), pm = t.match(/\bproto?c[oa]l\s+(shut ?down|safety|resume)\b/), quiet = /^\s*(everyone |all |you guys )?(stop|shut ?up|be quiet|quiet|silence)\b/.test(t) || /\b(everyone stop|shut up)\b/.test(t);
+    if (!pm && !quiet) return false;
+    for (const id of Object.keys(runs)) stopChat(id);
+    for (const ch of Object.values(chats)) if (ch.autoTalk && ch.autoTalk.on) { ch.autoTalk.on = false; saveChat(ch); }
+    let say = 'All AIs stopped talking.';
+    if (pm) { const k = pm[1].replace(' ', ''); for (const a of agents) a.disabled = k === 'shutdown' || (k === 'safety' && a.id !== settings.managerId); saveAgents(); emit('agents', { agents });
+      say = k === 'shutdown' ? 'Protocol Shutdown: every AI is off. Type "protocol resume" to turn them on.' : k === 'safety' ? 'Protocol Safety: only Monday is on. Type "protocol resume" to bring the others back.' : 'Protocol Resume: all AIs are on.'; }
+    const n = addMsg(c, { id: uid('m'), role: 'system', text: say, t: Date.now() }); emit('msg', { chatId: c.id, msg: n }); saveChat(c); return true;
+  }
   const modelFor = a => { const p = provider(a.provider || (settings.defaultModel || {}).provider), model = a.model || (settings.defaultModel || {}).model; return { p, model }; };
   function addMsg(chat, m) { chat.messages.push(m); chat.updated = Date.now(); return m; }
   async function speak(chat, agent, run, opt) {
@@ -415,7 +431,7 @@ function create(ctx) {
     (async () => { try {
       const err = checkTarget(dest, 0); if (err) throw new Error(err); const cur = settings.modelsDir || ollamaDefaultDir(), plat = ctx.platform || process.platform; let last = 0;
       if (move && fs.existsSync(cur) && path.resolve(cur) !== path.resolve(dest)) { const total = dirSize(cur), free = freeOf(dest); if (free != null && free < total * 1.05) throw new Error('Not enough free space on that drive for your existing models.'); let done = 0; j.note = 'Copying your downloaded models\u2026'; copyTree(cur, dest, n => { done += n; j.pct = Math.round(100 * done / Math.max(1, total)); if (Date.now() - last > 300) { emit('job', pubJob(j)); last = Date.now(); } }); }
-      if (plat === 'win32') { j.note = 'Telling Ollama about the new folder\u2026'; emit('job', pubJob(j)); await runCmd('setx', ['OLLAMA_MODELS', dest]); for (const exe of ['ollama app.exe', 'ollama.exe']) await runCmd('taskkill', ['/F', '/IM', exe]).catch(() => {}); try { const sp = (ctx.spawn || cp.spawn)('ollama', ['serve'], { detached: true, stdio: 'ignore', env: Object.assign({}, process.env, { OLLAMA_MODELS: dest }), windowsHide: true }); sp.on && sp.on('error', () => {}); sp.unref && sp.unref(); } catch {} await sleep(ctx.fast ? 10 : 2500); j.note = 'Done. Ollama restarted using the new folder.'; }
+      if (plat === 'win32') { j.note = 'Telling Ollama about the new folder\u2026'; emit('job', pubJob(j)); await runCmd('setx', ['OLLAMA_MODELS', dest]); for (const exe of ['ollama app.exe', 'ollama.exe']) await runCmd('taskkill', ['/F', '/IM', exe]).catch(() => {}); try { const sp = (ctx.spawn || cp.spawn)('ollama', ['serve'], { detached: process.platform !== 'win32', windowsHide: true, stdio: 'ignore', env: Object.assign({}, process.env, { OLLAMA_MODELS: dest }), windowsHide: true }); sp.on && sp.on('error', () => {}); sp.unref && sp.unref(); } catch {} await sleep(ctx.fast ? 10 : 2500); j.note = 'Done. Ollama restarted using the new folder.'; }
       else j.note = 'Copied. Set the OLLAMA_MODELS environment variable to ' + dest + ' and restart Ollama.';
       settings.modelsDir = dest; saveSettings(); j.status = 'done'; j.pct = 100;
     } catch (e) { j.status = 'error'; j.error = String((e && e.message) || e).slice(0, 160); } emit('job', pubJob(j)); })();
@@ -489,8 +505,9 @@ function create(ctx) {
         if (c.type === 'dm' && /^\/remember\s+/i.test(text)) { const a = agentById(c.members[0].agentId); a.memory = ((a.memory ? a.memory + '\n' : '') + '- ' + text.replace(/^\/remember\s+/i, '')).slice(-4000); saveAgents(); const sm = addMsg(c, { id: uid('m'), role: 'system', text: '\u2713 ' + a.name + ' will remember that.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm }); saveChat(c); return send(res, 200, { ok: true }); }
         const screen = typeof b.screen === 'string' && /^data:image\//.test(b.screen) && b.screen.length < 3e6 ? b.screen : ''; const um = addMsg(c, { id: uid('m'), role: 'user', name: settings.userName, text, images: images.length ? images : undefined, voice: b.voice ? true : undefined, screen: screen ? true : undefined, t: Date.now() }); c.unread = 0; settings.lastActive = Date.now(); emit('msg', { chatId: c.id, msg: um }); emit('chat', chatMeta(c)); saveChat(c); send(res, 200, { ok: true, msg: um });
         if (c.type === 'dm') { const a0 = agentById(c.members[0].agentId); if (a0 && a0.disabled) { const sm = addMsg(c, { id: uid('m'), role: 'system', text: a0.name + ' is turned off. Turn them on in AIs.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm }); saveChat(c); return; } }
-        const me = mentions(text, c)[0] || agentById(((c.members || [])[0] || {}).agentId);
-        if (me && !me.disabled && me.id !== 'quick' && text[0] !== '/' && /\b(creat\w*|mak(e|ing)|build\w*|rename|download|install|set ?up)\b/i.test(text) && /\b(ais?|bots?|agents?|team|group|gc|project|game|model|yourself|name)\b/i.test(text)) {
+        if (protocol(c, text)) return send(res, 200, { ok: true });
+        const me = (c.members || []).some(v => v.agentId === settings.managerId) ? agentById(settings.managerId) : agentById(((c.members || [])[0] || {}).agentId);
+        if (me && !me.disabled && me.id === settings.managerId && text[0] !== '/' && /\b(creat\w*|mak(e|ing)|build\w*|rename|download|install|set ?up)\b/i.test(text) && /\b(ais?|bots?|agents?|team|group|gc|project|game|model|yourself|name)\b/i.test(text)) {
           emit('status', { chatId: c.id, agentId: me.id, text: me.name + ' is planning\u2026' });
           const got = await plan(c, me, text); emit('status', { chatId: c.id, agentId: me.id, text: '' });
           if (got) { let have = []; try { const o = provider('ollama'); if (o) have = (await listModels(o)).map(v => v.model); } catch {}

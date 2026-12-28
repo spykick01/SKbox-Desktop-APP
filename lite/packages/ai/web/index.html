@@ -229,7 +229,7 @@ function startCall(){var c=S.cur;if(!c||CALL)return;
  var $c=function(i){return o.querySelector('#'+i)};$c('cx').onclick=endCall;$c('cmute').onclick=function(){CALL.muted=!CALL.muted;this.innerHTML=CALL.muted?'&#128263; Unmute':'&#127908; Mute';if(CALL.muted){stopRec();callState('Muted')}else{callListen()}};
  $c('cint').className='chip'+(CALL.interrupt?' on':'');$c('cint').onclick=function(){CALL.interrupt=!CALL.interrupt;localStorage.skaiInterrupt=CALL.interrupt?'1':'0';this.className='chip'+(CALL.interrupt?' on':'');callWarn(CALL.interrupt?'Interrupt mode is on. Wear headphones so they do not hear themselves.':'')};
  $c('cscr').onclick=callShare;$c('clook').onclick=function(){callSend('(I am sharing my screen. Look at it and tell me what you see.)')};var snd=function(){var v=$c('ctype').value.trim();if(v){$c('ctype').value='';callSend(v)}};$c('csend').onclick=snd;$c('ctype').onkeydown=function(e){if(e.key==='Enter')snd()};
- if(S.st.stt)SR=LocalSR;
+ if(S.st.stt&&(/Electron/.test(navigator.userAgent)||!S.st.settings.internet))SR=LocalSR;
  if(!SR){callWarn('Voice input is not available in this window. You can type below, and the AIs will still speak. For talking, open SKAI in Chrome or Edge.');CALL.noSR=true;var ob=document.createElement('button');ob.textContent='Open in browser';ob.onclick=function(){window.open(location.origin+'/?call='+c.id,'_blank')};$c('cwarn').appendChild(ob)}
  callState('Listening\u2026');callListen();}
 function $cl(i){var o=document.getElementById('callov');return o&&o.querySelector('#'+i)}
