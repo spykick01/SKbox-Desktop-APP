@@ -121,6 +121,36 @@ function create(ctx) {
     if (x.type === 'rename_self') { if (!a.name || find(a.name)) throw new Error('Give a new, unused name.'); agent.name = cleanAgent({ name: a.name }).name; saveAgents(); emit('agents', { agents }); return 'Renamed to ' + agent.name; }
     throw new Error('That action does not exist.');
   }
+  // voice input: Windows' own offline recognizer, so audio never leaves the PC
+  const STT = "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; $r=New-Object System.Speech.Recognition.SpeechRecognitionEngine; $r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); $r.SetInputToWaveFile($env:SKAI_WAV); $o=@(); while($true){$x=$r.Recognize(); if($x -eq $null){break}; $o+=$x.Text}; $o -join ' '";
+  function transcribe(wav) {
+    const f = path.join(os.tmpdir(), uid('skai') + '.wav'); fs.writeFileSync(f, wav);
+    return new Promise((res, rej) => cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', STT], { env: Object.assign({}, process.env, { SKAI_WAV: f }), timeout: 30000, windowsHide: true }, (e, out, err) => { fs.rm(f, () => {}); e ? rej(new Error('Windows speech recognition failed: ' + String(err || e.message).split('\n')[0])) : res(String(out).trim()); }));
+  }
+  // plain-language requests: the app builds the Confirm card itself, so it works with any model
+  function intent(text, me, have) {
+    const t = String(text).trim(), out = [], add = (type, args, body) => out.push({ id: uid('x'), type, args, body: body || '', status: 'waiting' });
+    if (t[0] === '/' || /^(how|why|what|did|do not|don'?t)\b/i.test(t) || /\b(don'?t|do not|never)\s+(create|make|download|rename)/i.test(t)) return out;
+    const code = /\b(cod(e|er|ing)|program\w*)\b/i.test(t), see = /\b(screen\w*|vision|pictures?|images?)\b/i.test(t);
+    const pick = see ? (os.totalmem() > 15e9 ? 'gemma3:12b' : 'gemma3:4b') : code ? 'qwen2.5-coder:7b' : '';
+    const got = m => have.some(h => h === m || h === m + ':latest');
+    const rn = t.match(/\b(?:rename (?:yourself|urself)(?: to)?|change your name to)\s+([\w-]{2,30})/i);
+    if (rn && me.id !== 'quick') add('rename_self', { name: rn[1] });
+    let made = '';
+    if (/\b(create|make|add|build|need|want)\s+(me\s+|us\s+)?(a|an|another|one more|a new|new)\s+(new\s+)?([\w-]+\s+){0,2}?(ai|bot|agent|assistant)(?!\s+(app|website|game|model|that runs))\b/i.test(t)) {
+      const n = t.match(/\b(?:called|named|name (?:it|him|her|them))\s+([\w-]{2,20})/i), base = n ? n[1] : code ? 'Code' : see ? 'Vision' : 'Helper';
+      made = base; for (let i = 2; agents.some(a => a.name.toLowerCase() === made.toLowerCase()); i++) made = base + i;
+      add('create_ai', { name: made, role: code ? 'Programmer' : see ? 'Screen helper' : 'Assistant', model: pick }, 'Do the task you are given directly and accurately. No role play.\nThe request that created you: ' + t.slice(0, 500));
+      if (pick && !got(pick)) add('download_model', { model: pick });
+    }
+    const dl = t.match(/\b(?:download|install|pull)\b.{0,20}?\b((?:llama|qwen|gemma|llava|mistral|phi|deepseek|codellama)[\w.\-]*(?::[\w.\-]+)?)/i);
+    if (dl) add('download_model', { model: dl[1].toLowerCase() }); else if (!made && pick && /\b(download|install)\b.{0,30}\bmodel\b/i.test(t)) add('download_model', { model: pick });
+    if (/\b(create|make|start)\b.{0,30}\b(group( ?chat)?|gc)\b|\b(put|add)\b.{0,30}\b(in|into|to)\b.{0,15}\b(group( ?chat)?|gc)\b/i.test(t)) {
+      const named = agents.filter(a => new RegExp('\\b' + a.name.replace(/\W/g, '\\$&') + '\\b', 'i').test(t)).map(a => a.name), newest = agents[agents.length - 1];
+      const mem = named.length ? named : made ? [made] : newest ? [newest.name] : []; add('create_group', { name: 'Team', members: mem.join(',') });
+    }
+    return out;
+  }
   async function runWebTools(calls, agent, chat, msg) {
     let out = ''; for (const c of calls.slice(0, 3)) {
       emit('status', { chatId: chat.id, agentId: agent.id, text: c.kind === 'web' ? 'Searching the web: ' + c.arg.slice(0, 60) : 'Reading ' + c.arg.slice(0, 60) }); (msg.tools = msg.tools || []).push({ kind: c.kind, q: c.arg.slice(0, 120) });
@@ -169,6 +199,9 @@ function create(ctx) {
       s += '\n\nYou are in a group chat called "' + chat.title + '"' + (chat.topic ? ' about: ' + chat.topic : '') + '. Participants:\n' + chat.members.map(x => { const a = agentById(x.agentId); return a ? '- ' + a.name + ((x.role || a.role) ? ' (' + (x.role || a.role) + ')' : '') + (a.id === agent.id ? ' <- you' : '') : ''; }).filter(Boolean).join('\n') + '\n- ' + settings.userName + ' (the human)';
       s += '\n\nReply only as ' + agent.name + ' with your own message. Never write other people\u2019s lines and do not begin with your name. Keep messages conversational and fairly short unless asked for more. Use @Name to address someone directly. If you have nothing useful to add right now, reply with exactly [PASS].';
     }
+    s += '\n\nBackground: you run inside SKAI, a Lite app in SKBox (a controller-friendly game and app launcher) on ' + settings.userName + '\u2019s own computer. Models run locally through Ollama or LM Studio. SKAI has private chats, group chats, quick chats, voice calls, screen sharing (needs a vision model), a Models page and an internet on/off switch. The internet is currently ' + (settings.internet ? 'on' : 'off') + '. The user can type / to see preset commands.';
+    s += '\nHow to work: do the task asked, directly. Do not add small talk or invent a character. If something is unclear, ask one short question. If you do not know, say so. For code, give complete working code.';
+    if ((settings.knowledge || []).length) s += '\n\nThings the user has taught all AIs:\n- ' + settings.knowledge.join('\n- ');
     if (chat.rules) s += '\n\nGroup rules (everyone follows these):\n' + chat.rules;
     if (rules.length) s += '\n\nYour rules (always follow them):\n' + rules.map((r, i) => (i + 1) + '. ' + r).join('\n');
     if (agent.memory) s += '\n\nThings you remember about ' + settings.userName + ':\n' + agent.memory;
@@ -176,7 +209,7 @@ function create(ctx) {
     if (webAllowed(agent)) s += '\n\nYou can look things up on the internet. To search, write exactly [[web: your search words]] and stop; to read a page, write [[open: https://address]]. You will get the results and then continue. Only do this when you really need current or specific facts. Never mention these brackets to the user.';
     const pm = agent.perms || {}; if (pm.manage && pm.manage !== 'none') { const tg = agents.filter(t => manageable(agent, t)); if (tg.length) s += '\n\nYou are allowed to manage these AIs: ' + tg.map(t => t.name + (t.disabled ? ' (currently off)' : '')).join(', ') + '. Only act when the user asks, or when an AI clearly breaks the rules. Commands (write them on their own line, the user sees a note): [[ai: disable Name]] [[ai: enable Name]]' + (pm.manage === 'edit' ? ' [[ai: rule Name: new rule]] [[ai: unrule Name: part of the rule or its number]] [[ai: persona Name: new personality]] [[ai: memory Name: fact to remember]] [[ai: clearmemory Name]] [[ai: reset Name]]' : '') + '.'; }
     if (opt && opt.voice) s += '\n\nThis is a live voice call. Speak naturally in one to three short sentences. No lists, no markdown, no emojis, no code unless asked.';
-    if (agent.id !== 'quick') s += '\n\nYou are a real assistant, not role play. NEVER claim you did something (created, downloaded, renamed, saved) unless the app reported it. You act ONLY by writing these tags: <act type="list_files"/> <act type="read_file" path="a.py"/> <act type="write_file" path="a.py">full file text</act> <act type="create_ai" name="Code" role="Programmer" model="qwen2.5-coder:7b">instructions</act> <act type="create_group" name="Project" members="Name1,Name2"/> <act type="download_model" model="llava:7b"/> <act type="rename_self" name="New"/>. Changes happen only after the user presses Confirm, so say you are asking, not that it is done. A model that can see screenshots is a vision model such as llava or gemma3. If no tag can do the request, say you cannot.';
+    if (agent.id !== 'quick') s += '\n\nYou are a real assistant, not role play. NEVER claim you did something (created, downloaded, renamed, saved) unless the app reported it. You act ONLY by writing these tags: <act type="list_files"/> <act type="read_file" path="a.py"/> <act type="write_file" path="a.py">full file text</act> <act type="create_ai" name="Code" role="Programmer" model="qwen2.5-coder:7b">instructions</act> <act type="create_group" name="Project" members="Name1,Name2"/> <act type="download_model" model="llava:7b"/> <act type="rename_self" name="New"/>. Changes happen only after the user presses Confirm, so say you are asking, not that it is done. A model that can see screenshots is a vision model such as llava or gemma3. If no tag can do the request, say you cannot. Plain requests count, the user never needs commands. Examples:\nUser: save me a hello script -> <act type="write_file" path="hello.py">print("hello")</act>\nUser: create a new ai for homework -> <act type="create_ai" name="Tutor" role="Tutor">Explain homework step by step.</act>\nUser: what files do we have -> <act type="list_files"/>';
     return s + '\n\nCurrent date and time: ' + new Date().toLocaleString() + '.';
   }
   function historyFor(agent, chat, budget) {
@@ -393,7 +426,8 @@ function create(ctx) {
     const m = req.method, p = u.pathname; let b = {}; if (m !== 'GET' && m !== 'HEAD' && m !== 'DELETE') b = await readBody(req);
     const chatOr404 = id => { const c = chats[id]; if (!c) { send(res, 404, { ok: false, error: 'Chat not found.' }); return null; } return c; };
     let mm;
-    if (p === '/api/state' && m === 'GET') return send(res, 200, { ok: true, version: VERSION, settings: publicSettings(), quick: QUICK, agents: agents.map(a => { const x = Object.assign({}, a); delete x._next; delete x._dailyDone; return x; }), chats: Object.values(chats).map(chatMeta).sort((x, y) => (y.pinned - x.pinned) || y.updated - x.updated), jobs: Object.values(jobs).map(pubJob), server: { port: curPort, urls: lanUrls(), network: !!settings.network, local: isLocal(req) }, presets: { agents: PRESET_AGENTS, teams: PRESET_TEAMS.map(t => ({ title: t.title, topic: t.topic, members: t.members.map(x => x[0]) })) } });
+    if (p === '/api/stt' && m === 'POST') { try { return send(res, 200, { ok: true, text: await transcribe(Buffer.from(String(b.wav || ''), 'base64')) }); } catch (e) { return send(res, 200, { ok: false, error: String(e.message).slice(0, 200) }); } }
+    if (p === '/api/state' && m === 'GET') return send(res, 200, { ok: true, stt: (ctx.platform || process.platform) === 'win32', version: VERSION, settings: publicSettings(), quick: QUICK, agents: agents.map(a => { const x = Object.assign({}, a); delete x._next; delete x._dailyDone; return x; }), chats: Object.values(chats).map(chatMeta).sort((x, y) => (y.pinned - x.pinned) || y.updated - x.updated), jobs: Object.values(jobs).map(pubJob), server: { port: curPort, urls: lanUrls(), network: !!settings.network, local: isLocal(req) }, presets: { agents: PRESET_AGENTS, teams: PRESET_TEAMS.map(t => ({ title: t.title, topic: t.topic, members: t.members.map(x => x[0]) })) } });
     if (p === '/api/events') { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' }); res.write('retry: 2500\n\n'); clients.add(res); const hb = setInterval(() => { try { res.write(': hb\n\n'); } catch {} }, 25000); req.on('close', () => { clearInterval(hb); clients.delete(res); }); return; }
     if (p === '/api/settings' && m === 'POST') {
       const prevNet = settings.network, prevPort = settings.port;
@@ -426,10 +460,16 @@ function create(ctx) {
     if ((mm = p.match(/^\/api\/chats\/([\w]+)$/))) { const c = chatOr404(mm[1]); if (!c) return; if (m === 'GET') return send(res, 200, { ok: true, chat: c }); if (m === 'PUT') { updateChat(c, b); return send(res, 200, { ok: true, chat: chatMeta(c) }); } if (m === 'DELETE') { removeChat(c.id); return send(res, 200, { ok: true }); } }
     if ((mm = p.match(/^\/api\/chats\/([\w]+)\/(messages|stop|read|auto|nudge|clear|export)$/))) { const c = chatOr404(mm[1]); if (!c) return; const act = mm[2];
       if (act === 'messages' && m === 'POST') { const text = String(b.text || '').trim().slice(0, 20000); const images = (Array.isArray(b.images) ? b.images : []).filter(i => /^data:image\//.test(i)).slice(0, 4); if (!text && !images.length) return send(res, 400, { ok: false, error: 'Empty message.' });
+        if (/^\/(teach|lessons|forget)\b/i.test(text)) { const rest = text.replace(/^\/\w+\s*/, ''), cmd = text.slice(1).split(/\s/)[0].toLowerCase(); let list = settings.knowledge || [];
+          if (cmd === 'teach' && rest) list = list.concat(rest.slice(0, 500)).slice(-40); if (cmd === 'forget') list = /^\d+$/.test(rest) ? list.filter((x, i) => i !== +rest - 1) : rest === 'all' ? [] : list;
+          settings.knowledge = list; saveSettings(); const note = addMsg(c, { id: uid('m'), role: 'system', text: 'Lessons every AI knows: ' + (list.map((x, i) => (i + 1) + '. ' + x).join('  |  ') || 'none yet. Type /teach and a fact.'), t: Date.now() }); emit('msg', { chatId: c.id, msg: note }); saveChat(c); return send(res, 200, { ok: true }); }
         if (c.type === 'dm' && c.members[0].agentId === 'quick' && /^\/remember\s+/i.test(text)) { const sm0 = addMsg(c, { id: uid('m'), role: 'system', text: 'Quick chats are temporary and do not keep memories.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm0 }); return send(res, 200, { ok: true }); }
         if (c.type === 'dm' && /^\/remember\s+/i.test(text)) { const a = agentById(c.members[0].agentId); a.memory = ((a.memory ? a.memory + '\n' : '') + '- ' + text.replace(/^\/remember\s+/i, '')).slice(-4000); saveAgents(); const sm = addMsg(c, { id: uid('m'), role: 'system', text: '\u2713 ' + a.name + ' will remember that.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm }); saveChat(c); return send(res, 200, { ok: true }); }
         const screen = typeof b.screen === 'string' && /^data:image\//.test(b.screen) && b.screen.length < 3e6 ? b.screen : ''; const um = addMsg(c, { id: uid('m'), role: 'user', name: settings.userName, text, images: images.length ? images : undefined, voice: b.voice ? true : undefined, screen: screen ? true : undefined, t: Date.now() }); c.unread = 0; settings.lastActive = Date.now(); emit('msg', { chatId: c.id, msg: um }); emit('chat', chatMeta(c)); saveChat(c); send(res, 200, { ok: true, msg: um });
         if (c.type === 'dm') { const a0 = agentById(c.members[0].agentId); if (a0 && a0.disabled) { const sm = addMsg(c, { id: uid('m'), role: 'system', text: a0.name + ' is turned off. Turn them on in AIs.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm }); saveChat(c); return; } }
+        const me = agentById(((c.members || [])[0] || {}).agentId);
+        if (me && !me.disabled) { let have = []; try { const p = provider('ollama'); if (p) have = (await listModels(p)).map(m => m.model); } catch {} const acts = intent(text, me, have);
+          if (acts.length) { const am = addMsg(c, { id: uid('m'), role: 'agent', agentId: me.id, name: me.name, text: 'Ready. Press Confirm on each step, from the top.', actions: acts, t: Date.now() }); emit('msg', { chatId: c.id, msg: am }); emit('chat', chatMeta(c)); saveChat(c); return; } }
         runChat(c, { type: 'user', text, screen, voice: !!b.voice }).catch(() => {}); return; }
       if (act === 'stop') { stopChat(c.id); return send(res, 200, { ok: true }); }
       if (act === 'read') { c.unread = 0; saveChat(c); emit('chat', chatMeta(c)); return send(res, 200, { ok: true }); }
