@@ -92,7 +92,7 @@ function create(ctx) {
 
   // ---------- tools an AI can use (only when you allow it) ----------
   const reWeb = /\[\[(web|open):\s*([^\]]+?)\s*\]\]/gi, reAi = /\[\[ai:\s*([a-z]+)\s+([^:\]\n]+?)\s*(?::\s*([^\]]*?))?\s*\]\]/gi;
-  const visibleOf = raw => raw.replace(/^\s*\(app:.*$/gim, '').replace(reAct, '').replace(/<act\b[\s\S]*$/i, '').replace(/<a?c?t?$/i, '').replace(/\[\[[\s\S]*?\]\]/g, '').replace(/\[\[[\s\S]*$/, '').replace(/\[$/, '');
+  const visibleOf = raw => raw.replace(/^\s*["\u201C]?Posted in [^\n:]{0,80}:\s*/i, '').replace(/^\s*\(app:.*$/gim, '').replace(reAct, '').replace(/<act\b[\s\S]*$/i, '').replace(/<a?c?t?$/i, '').replace(/\[\[[\s\S]*?\]\]/g, '').replace(/\[\[[\s\S]*$/, '').replace(/\[$/, '');
   const htmlToText = h => String(h || '').replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
   async function webSearch(q) {
     let out = []; try { const r = await outbound('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q), { headers: { 'user-agent': UA } }, 9000); const html = await r.text(); const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="result__snippet"[^>]*>([\s\S]*?)<\/a>)?/gi; let m;
@@ -297,6 +297,7 @@ function create(ctx) {
     s += '\nThe game starts empty and you write all of it, including game/main.tscn. It is a real Godot 4 game (GDScript and .tscn files under game/), never HTML. Tags: <act type="new_game"/> <act type="install_godot"/> <act type="run_game"/> <act type="edit_game"/>. Your permissions: ' + permsOf(agent.id).join(', ') + '.';
     if (/program|cod|manager|level|design/i.test(agent.role || '')) s += '\nGodot 4 guide: project is in game/. Read a file before changing it, then write the whole file back. Use GDScript 2: extends, @export, @onready, signal.emit(), await, velocity then move_and_slide() with no arguments. Never use Godot 3 words (KinematicBody2D, yield, export var, instance()). Top-down player = CharacterBody2D with CollisionShape2D. One small feature per step: player, walls, camera, enemy, health, dialogue, items. After writing, use <act type="check_game"/> and fix every error before saying it is done.';
     s += '\nYou CAN make real art and sound. Sprite: <act type="make_sprite" path="game/art/hero.png">16 lines of 16 letters</act> with . see-through, k black, w white, e grey, r red, o orange, y yellow, g green, d dark green, b blue, c light blue, p purple, n brown, s skin. Sound: <act type="make_sound" path="game/sfx/coin.wav" kind="coin"/> with kind coin, jump, hit, sword, heal, door or secret.';
+    s += chat.type === 'dm' ? '\nYou are now in your PRIVATE chat with ' + settings.userName + '. Messages here are private messages and you can read them. Anything you write here is your private message to them.' : '\nYou are now in a group chat. Just write your reply: it appears here by itself, so never use post_message for this group and never write "Posted in".' + (agent.seesPrivate ? ' You also receive what ' + settings.userName + ' sends you in your private chat (shown as your memory). Never say you cannot read private messages.' : '');
     s += '\nHow to work: do the task asked, directly. Do not add small talk or invent a character. If something is unclear, ask one short question. If you do not know, say so. For code, give complete working code.';
     if ((settings.knowledge || []).length) s += '\n\nThings the user has taught all AIs:\n- ' + settings.knowledge.join('\n- ');
     if (chat.rules) s += '\n\nGroup rules (everyone follows these):\n' + chat.rules;
@@ -312,7 +313,7 @@ function create(ctx) {
   function historyFor(agent, chat, budget) {
     const out = []; let used = 0;
     for (let i = chat.messages.length - 1; i >= 0; i--) {
-      const m = chat.messages[i]; if (m.role === 'system' || m.streaming) continue; let role, content;
+      const m = chat.messages[i]; if (m.role === 'system' || m.streaming || (m.role === 'agent' && /^Posted in "/.test(m.text))) continue; let role, content;
       if (m.role === 'user') { role = 'user'; content = chat.type === 'group' ? settings.userName + ': ' + m.text : m.text; }
       else if (m.agentId === agent.id) { role = 'assistant'; content = m.text + (m.actions || []).map(x => '\n(app: ' + x.type + ' ' + x.status + (x.result ? ', ' + x.result : '') + ')').join(''); }
       else { role = 'user'; content = m.name + ': ' + m.text; }
@@ -732,7 +733,7 @@ function create(ctx) {
           let say = ''; try { const { p, model } = modelFor(boss); say = String(await chatOnce(p, model, [{ role: 'system', content: 'You are Monday, the manager. Write only the message to post in your team group chat, carrying out the request. No preamble, no quotes.' }, { role: 'user', content: c.messages.filter(v => v.role === 'user').slice(-6).map(v => v.text).join('\n') }], { temperature: 0.5 })).replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<act[\s\S]*/i, '').trim(); } catch {}
           const post = (chat, body) => { const n = addMsg(chat, { id: uid('m'), role: 'agent', agentId: boss.id, name: boss.name, text: body, t: Date.now() }); emit('msg', { chatId: chat.id, msg: n }); emit('chat', chatMeta(chat)); saveChat(chat); };
           if (!say) { post(c, 'I could not write that message, so nothing was posted. Check my model is running.'); return send(res, 200, { ok: true }); }
-          post(g, say); post(c, 'Posted in "' + g.title + '": ' + say); runChat(g, { type: 'user', text: say, skip: boss.id }).catch(() => {}); return send(res, 200, { ok: true }); }
+          post(g, say); { const sn = addMsg(c, { id: uid('m'), role: 'system', text: '\u2713 Sent to ' + g.title, t: Date.now() }); emit('msg', { chatId: c.id, msg: sn }); saveChat(c); } runChat(g, { type: 'user', text: say, skip: boss.id }).catch(() => {}); return send(res, 200, { ok: true }); }
         const me = (c.members || []).some(v => v.agentId === settings.managerId) ? agentById(settings.managerId) : agentById(((c.members || [])[0] || {}).agentId);
         if (me && !me.disabled && me.id === settings.managerId && text[0] !== '/' && /\b(creat\w*|mak(e|ing)|build\w*|rename|download|install|set ?up|delete|remove|add|finish|remind|assign|open|run|change|switch|set|give)\b/i.test(text) && /\b(ais?|bots?|agents?|team|groups?|group ?chats?|gc|project|game|model|yourself|name|tasks?|brief|remind|godot|rules?|personality|role)\b/i.test(text)) {
           emit('status', { chatId: c.id, agentId: me.id, text: me.name + ' is planning\u2026' });
