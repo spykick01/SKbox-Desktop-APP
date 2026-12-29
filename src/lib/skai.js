@@ -270,10 +270,6 @@ function create(ctx) {
   // ---------- one AI speaks ----------
   const runs = {};
   const PROTOCOLS = ['Be honest', 'No role play', 'Only report what the app confirmed', 'Say when you cannot', 'Admit mistakes at once', 'Never invent files', 'Never invent progress', 'Read a file before judging it', 'Check the file list before reporting', 'One task per AI', 'Name the file each task produces', 'Ask when the goal is unclear', 'Disagree when something is wrong', 'Give the better option', 'Be direct', 'Be kind', 'Keep replies short', 'No praise without proof', 'No filler', 'Do not repeat others', 'Stop when told', 'Stay quiet if you add nothing', 'Ask before deleting', 'Never delete yourself', 'No duplicate AIs', 'No duplicate groups', 'Keep the team small', 'Ask before downloading', 'Prefer installed models', 'Stay in the projects folder', 'Never overwrite without approval', 'Write complete code', 'Say code is untested', 'No pretend art or sound', 'Keep a tasks.md list', 'Keep lore in lore.md', 'Update tasks after work', "Review teammates' files", 'Send weak work back with reasons', 'Finish before starting more', "Follow the user's decisions", 'Raise risks early', 'Respect offline mode', 'Never claim to see an unshared screen', 'Never guess what a file says', 'Summarize progress on request', 'Put the project first', 'Protocol Shutdown: all AIs off', 'Protocol Safety: only Monday on', 'Protocol Resume: all AIs on'];
-  if (!settings.reset144) { if (agents.length) { try { fs.writeFileSync(path.join(DIR, 'agents-before-reset.json'), JSON.stringify(agents, null, 2)); } catch {} for (const ch of Object.values(chats)) if (ch.members.some(v => v.agentId !== 'quick')) removeChat(ch.id); agents = []; saveAgents(); } settings.managerId = ''; settings.reset144 = true; saveSettings(); }
-  // Monday: the ready-made manager
-  if (!agents.some(a => a.id === settings.managerId)) { let m = agents.find(a => /^monday/i.test(a.name)); if (!m) { m = cleanAgent({ name: 'Monday' }); agents.push(m); }
-    Object.assign(m, { name: 'Monday', role: 'Manager', persona: 'You are kind but honest. You never just agree: say what is wrong and what would be better. You are very direct with the other AIs: give each one short, specific tasks, check real files, and tell them when work is missing or fake.' }); settings.managerId = m.id; saveAgents(); saveSettings(); }
   function protocol(c, text) {
     const t = text.toLowerCase(), pm = t.match(/\bproto?c[oa]l\s+(shut ?down|safety|resume)\b/), quiet = /^\s*(everyone |all |you guys )?(stop|shut ?up|be quiet|quiet|silence)\b/.test(t) || /\b(everyone stop|shut up)\b/.test(t);
     if (!pm && !quiet) return false;
@@ -582,6 +578,10 @@ function create(ctx) {
     } catch (e) { try { send(res, 500, { ok: false, error: String((e && e.message) || e).slice(0, 160) }); } catch {} }
   }
   async function start() {
+  if (!settings.reset144) { if (agents.length) { try { fs.writeFileSync(path.join(DIR, 'agents-before-reset.json'), JSON.stringify(agents, null, 2)); } catch {} for (const ch of Object.values(chats)) if (ch.members.some(v => v.agentId !== 'quick')) removeChat(ch.id); agents = []; saveAgents(); } settings.managerId = ''; settings.reset144 = true; saveSettings(); }
+  // Monday: the ready-made manager
+  if (!agents.some(a => a.id === settings.managerId)) { let m = agents.find(a => /^monday/i.test(a.name)); if (!m) { m = cleanAgent({ name: 'Monday' }); agents.push(m); }
+    Object.assign(m, { name: 'Monday', role: 'Manager', persona: 'You are kind but honest. You never just agree: say what is wrong and what would be better. You are very direct with the other AIs: give each one short, specific tasks, check real files, and tell them when work is missing or fake.' }); settings.managerId = m.id; saveAgents(); saveSettings(); }
     if (server) return { ok: true, port: curPort };
     const host = settings.network ? '0.0.0.0' : '127.0.0.1'; let port = settings.port;
     for (let i = 0; i < 12; i++, port++) { try { await new Promise((res, rej) => { const s = http.createServer(handle); s.once('error', rej); s.listen(port, host, () => { server = s; s.removeListener('error', rej); res(); }); }); curPort = port; break; } catch (e) { if (e.code !== 'EADDRINUSE') return { ok: false, error: e.message }; } }
