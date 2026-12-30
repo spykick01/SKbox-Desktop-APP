@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('skbox', {
   companion: { state: () => inv('companion:state'), set: on => inv('companion:set', on), pin: () => inv('companion:pin'), kick: () => inv('companion:kick') },
   apps: { scan: () => inv('apps:scan'), launchers: () => inv('apps:launchers') },
   extras: { do: (n, a) => inv('extras:do', n, a) },
+  hub: (w, a) => inv('sk:hub', w, a),
   installUpdate: () => inv('update:install'),
   on: (ch, fn) => { if (['returned', 'launch-error', 'update-ready', 'pads', 'game:state', 'apps:changed', 'input-lock', 'overlay:open', 'overlay:close', 'players-changed', 'music:visible', 'music:screen', 'companion:act', 'skmusic:state', 'skmusic:lib', 'fs', 'padin', 'padtest', 'battery', 'timer:fired', 'remote:state', 'queue:next', 'companion:state', 'roms:progress', 'info:progress', 'party:state', 'playit:state', 'sks:log', 'vault:note', 'sks:state', 'sks:stats', 'sks:progress', 'store:progress'].includes(ch)) ipcRenderer.on(ch, (_e, ...a) => fn(...a)); }
 });

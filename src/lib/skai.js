@@ -150,6 +150,7 @@ function create(ctx) {
       if (x.type === 'install_godot') { if (!settings.internet) throw offlineErr(); cp.spawn('winget', ['install', '--id', 'GodotEngine.GodotEngine', '-e', '--accept-package-agreements', '--accept-source-agreements'], { stdio: 'ignore' }).on('error', () => {}); return 'Godot install started. Wait a few minutes before running the game.'; }
       if (x.type === 'run_game' || x.type === 'edit_game') { const exe = godot(), d = safeFile('game'); if (!exe) throw new Error('Godot was not found. Ask to install Godot first.'); if (!fs.existsSync(path.join(d, 'project.godot'))) throw new Error('Make the game project first.'); cp.spawn(exe, (x.type === 'edit_game' ? ['-e'] : []).concat('--path', d), { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); return x.type === 'edit_game' ? 'Opened the Godot editor' : 'Game started'; }
       if (x.type === 'make_sprite' || x.type === 'make_sound') { const ext = x.type === 'make_sprite' ? '.png' : '.wav', p = String(a.path || '').replace(/\.\w+$/, '') + ext; if (!a.path) throw new Error('Give a file path.'); const f = safeFile(p); if (fs.existsSync(f)) throw new Error(p + ' already exists. Use a new name.'); const data = x.type === 'make_sprite' ? pngFrom(x.body) : wavFrom(a.kind); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); return 'Made ' + p; }
+      if ((x.type === 'write_file' || x.type === 'append_file') && a.path) { try { const f = safeFile(a.path); if (fs.existsSync(f)) { const h = path.join(DIR, 'history'); fs.mkdirSync(h, { recursive: true }); fs.copyFileSync(f, path.join(h, encodeURIComponent(a.path) + '~' + Date.now())); } } catch {} }
       if (x.type === 'append_file') { fs.appendFileSync(safeFile(a.path), x.body + '\n'); return 'Added to ' + a.path; }
       if (x.type === 'make_folder') { fs.mkdirSync(safeFile(a.path), { recursive: true }); return 'Made folder ' + a.path; }
       if (x.type === 'rename_file' || x.type === 'copy_file') { const to = safeFile(a.to); if (fs.existsSync(to)) throw new Error(a.to + ' already exists.'); fs[x.type === 'copy_file' ? 'copyFileSync' : 'renameSync'](safeFile(a.path), to); return a.path + ' \u2192 ' + a.to; }
@@ -191,7 +192,7 @@ function create(ctx) {
   function transcribe(wav) {
     const f = path.join(os.tmpdir(), uid('skai') + '.wav'); fs.writeFileSync(f, wav);
     const exe = whExe();
-    if (exe && fs.existsSync(WMODEL)) return new Promise((res, rej) => cp.execFile(exe, ['-m', WMODEL, '-f', f, '-nt', '-np', '-l', 'en', '--prompt', 'Names: ' + agents.map(a => a.name).join(', ')], { timeout: 60000, windowsHide: true }, (e, out) => { fs.rm(f, () => {}); e ? rej(new Error('Whisper failed to run.')) : res(String(out).replace(/\[[^\]]*\]|\([^)]*\)/g, '').replace(/\s+/g, ' ').trim()); }));
+    if (exe && fs.existsSync(WMODEL)) return new Promise((res, rej) => cp.execFile(exe, ['-m', WMODEL, '-f', f, '-nt', '-np', '-l', 'en', '--prompt', 'Names: ' + agents.map(a => a.name).join(', ')], { timeout: 180000, windowsHide: true }, (e, out) => { fs.rm(f, () => {}); e ? rej(new Error('Whisper failed to run.')) : res(String(out).replace(/\[[^\]]*\]|\([^)]*\)/g, '').replace(/\s+/g, ' ').trim()); }));
     getWhisper();
     return new Promise((res, rej) => cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', STT], { env: Object.assign({}, process.env, { SKAI_WAV: f }), timeout: 30000, windowsHide: true }, (e, out, err) => { fs.rm(f, () => {}); e ? rej(new Error('Windows speech recognition failed: ' + String(err || e.message).split('\n')[0])) : res(String(out).trim()); }));
   }
@@ -334,7 +335,7 @@ function create(ctx) {
   const PROTOCOLS = ['Answer in one to three short sentences unless writing code or a file', 'Do the task instead of talking about it', 'Only an app result proves something happened', 'If you cannot, say so once', 'Reply only to who is addressed', 'When given a project: save project.md, then tasks.md with one task per AI, then tell each AI its task with @Name', 'When asked for progress: read the files first', 'Never ask more than one question', 'Stop when told', 'Disagree when something is wrong and give a better option'];
   // instant commands: the app does these itself, so no model and no waiting
   function command(c, text) {
-    const m = text.match(/^\/(review|doctor|report|backup|playtest|auto|save|undo|export|godot|check|run|edit|help|status|team|tasks|task|done|assign|work|all|brief|clear)\b\s*([\s\S]*)$/i); if (!m) return false;
+    const m = text.match(/^\/(again|star|stars|diff|changelog|stats|bug|bugs|ask|second|continue|focus|meeting|debate|recap|restore|find|review|doctor|report|backup|playtest|auto|save|undo|export|godot|check|run|edit|help|status|team|tasks|task|done|assign|work|all|brief|clear)\b\s*([\s\S]*)$/i); if (!m) return false;
     const cmd = m[1].toLowerCase(), rest = m[2].trim();
     const say = t => { const n = addMsg(c, { id: uid('m'), role: 'system', text: t, t: Date.now() }); emit('msg', { chatId: c.id, msg: n }); saveChat(c); };
     const read = n => { try { return fs.readFileSync(safeFile(n), 'utf8'); } catch { return ''; } }, write = (n, v) => fs.writeFileSync(safeFile(n), v);
@@ -342,7 +343,25 @@ function create(ctx) {
     const show = () => lines().map((l, i) => (i + 1) + '. ' + l.slice(2)).join('\n') || 'No tasks yet. Use /task or /assign.';
     const ask = t => runChat(c, { type: 'user', text: t }).catch(() => {});
     const on = agents.filter(a => !a.disabled && c.members.some(v => v.agentId === a.id));
-    if (cmd === 'review') review(c).catch(e => say('Review failed: ' + e.message));
+    const mine = () => c.messages.filter(v => v.role === 'user' && !v.text.startsWith('/')), replies = () => c.messages.filter(v => v.role === 'agent' && v.text);
+    const coder = () => agents.find(a => !a.disabled && /program|cod/i.test(a.role)) || agentById(settings.managerId);
+    const run = (a, sys, q) => oneShot(c, a, sys, q).then(t => sayAs(c, a, t)).catch(e => say(e.message));
+    if (cmd === 'again') { const l = mine().pop(); if (l) ask(l.text); else say('There is nothing to repeat yet.'); }
+    else if (cmd === 'continue') { if (replies().length) ask('Continue exactly where your last reply stopped. Do not repeat it.'); else say('There is nothing to continue.'); }
+    else if (cmd === 'star') { const l = replies().pop(); if (!l) say('There is no reply to star.'); else { fs.appendFileSync(safeFile('starred.md'), l.name + ': ' + l.text.replace(/\n/g, ' ') + '\n'); say('Starred ' + l.name + '\u2019s last reply.'); } }
+    else if (cmd === 'stars') say(read('starred.md') || 'Nothing starred yet.');
+    else if (cmd === 'bug') { if (!rest) say('Describe the bug after /bug.'); else { write('bugs.md', read('bugs.md') + '- ' + rest + '\n'); write('tasks.md', read('tasks.md') + '- [ ] Bug: ' + rest + '\n'); say('Bug logged and added to the board.'); } }
+    else if (cmd === 'bugs') say(read('bugs.md') || 'No bugs logged.');
+    else if (cmd === 'diff') { const h = path.join(DIR, 'history'); let l = []; try { l = fs.readdirSync(h).filter(n => n.startsWith(encodeURIComponent(rest) + '~')).sort(); } catch {} if (!rest || !l.length) say('No older version to compare. Use /diff followed by the file name.'); else { const a = fs.readFileSync(path.join(h, l[l.length - 1]), 'utf8').split('\n'), b = read(rest).split('\n'); say([...a.filter(x => x.trim() && !b.includes(x)).map(x => '\u2212 ' + x), ...b.filter(x => x.trim() && !a.includes(x)).map(x => '+ ' + x)].slice(0, 40).join('\n') || 'No line changes.'); } }
+    else if (cmd === 'changelog') { const done = lines().filter(l => l.startsWith('- [x]')).map(l => '- ' + l.slice(6)); if (!done.length) say('No finished tasks yet.'); else { fs.appendFileSync(safeFile('CHANGELOG.md'), '\n## ' + new Date().toLocaleDateString() + '\n' + done.join('\n') + '\n'); say('Added ' + done.length + ' finished tasks to CHANGELOG.md.'); } }
+    else if (cmd === 'stats') { const all = Object.values(chats).flatMap(v => v.messages); say(agents.map(a => a.name + ': ' + all.filter(m => m.agentId === a.id).length + ' replies').join('\n') + '\nTasks done: ' + lines().filter(l => l.startsWith('- [x]')).length + '/' + lines().length); }
+    else if (cmd === 'ask') { const a = agents.slice().sort((x, y) => y.name.length - x.name.length).find(v => (rest.toLowerCase() + ' ').startsWith(v.name.toLowerCase() + ' ')), q = a ? rest.slice(a.name.length).trim() : ''; if (!q) say('Use: /ask Name your question'); else if (a.disabled) say(a.name + ' is off.'); else run(a, 'Answer briefly. ', q); }
+    else if (cmd === 'second') { const l = replies().pop(), a = l && agents.find(v => !v.disabled && v.id !== l.agentId); if (!a) say('A second opinion needs a reply and another AI.'); else run(a, 'Check this answer. Say what is wrong or missing in up to three sentences. ', 'Question: ' + ((mine().pop() || {}).text || '') + '\nAnswer by ' + l.name + ': ' + l.text); }
+    else if (cmd === 'focus') { const n = Math.min(180, Math.max(1, +rest || 25)); say('Focus timer started: ' + n + ' minutes.'); setTimeout(() => { if (chats[c.id]) say('\u23F0 Focus time is up. Take a break.'); }, n * 60000); }
+    else if (cmd === 'meeting' || cmd === 'debate' || cmd === 'recap') { if (talk) say('One is already running. Say stop first.'); else if (cmd !== 'recap' && !rest) say('Add a topic after /' + cmd + '.'); else session(c, cmd, rest); }
+    else if (cmd === 'restore') say(rest ? restoreFile(rest) : 'Use /restore followed by the file name.');
+    else if (cmd === 'find') { const q = rest.toLowerCase(), hits = q ? Object.values(chats).filter(v => !v.temp).flatMap(v => v.messages.filter(m => m.role !== 'system' && !m.text.startsWith('/') && m.text.toLowerCase().includes(q)).map(m => v.title + ' \u00B7 ' + (m.name || settings.userName) + ': ' + m.text.slice(0, 120))).slice(-15) : []; say(hits.join('\n') || 'Nothing found.'); }
+    else if (cmd === 'review') review(c).catch(e => say('Review failed: ' + e.message));
     else if (cmd === 'doctor') doctor().then(say).catch(e => say('Doctor failed: ' + e.message));
     else if (cmd === 'report') report(c).then(say).catch(e => say('Report failed: ' + e.message));
     else if (cmd === 'backup') { try { say(backupGame()); } catch (e) { say('Backup failed: ' + e.message); } }
@@ -361,7 +380,7 @@ function create(ctx) {
     else if (cmd === 'task' && rest) { write('tasks.md', read('tasks.md') + '- [ ] ' + rest + '\n'); say(show()); }
     else if (cmd === 'done') { const l = lines(), i = +rest - 1; if (l[i]) write('tasks.md', read('tasks.md').replace(l[i], l[i].replace('[ ]', '[x]'))); say(show()); }
     else if (cmd === 'brief' && rest) { write('project.md', rest + '\n'); settings.knowledge = (settings.knowledge || []).filter(k => !k.startsWith('Project: ')).concat('Project: ' + rest.slice(0, 500)); saveSettings(); say('Project saved. Every AI knows it now.'); }
-    else if (cmd === 'assign') { const n = rest.split(/\s+/)[0].replace('@', ''), a = agents.find(v => v.name.toLowerCase() === n.toLowerCase()), task = rest.slice(rest.indexOf(n) + n.length).trim();
+    else if (cmd === 'assign') { const r = rest.replace(/^@/, ''), a = agents.slice().sort((x, y) => y.name.length - x.name.length).find(v => (r.toLowerCase() + ' ').startsWith(v.name.toLowerCase() + ' ')), task = a ? r.slice(a.name.length).trim() : '';
       if (!a || !task) say('Use: /assign Name what to do'); else { write('tasks.md', read('tasks.md') + '- [ ] ' + a.name + ': ' + task + '\n'); say('Assigned to ' + a.name + '.'); if (on.includes(a)) ask('@' + a.name + ' do this now and save it with write_file: ' + task); } }
     else if (cmd === 'work') { const open = lines().filter(l => l.startsWith('- [ ]')), who = on.filter(a => open.some(l => l.includes(a.name + ':'))); if (!who.length) say('No open tasks for anyone in this chat. Use /assign first.'); else ask(who.map(a => '@' + a.name).join(' ') + ' do your open task now and save it with write_file.\n' + open.join('\n')); }
     else if (cmd === 'all' && rest) ask(on.map(a => '@' + a.name).join(' ') + ' ' + rest);
@@ -472,12 +491,31 @@ function create(ctx) {
     emit('status', { chatId: c.id, agentId: who.id, text: who.name + ' is reviewing\u2026' });
     try { post(String(await chatOnce(p, model, [{ role: 'system', content: 'You review Godot 4 code. List up to 5 real problems, each with the file name and the fix. No praise. If you find none, say so.' }, { role: 'user', content: src }], { temperature: 0.2, maxTokens: 900 })).replace(/<think>[\s\S]*?<\/think>/gi, '').trim()); } finally { emit('status', { chatId: c.id, agentId: who.id, text: '' }); }
   }
+  const isQuiet = t => { t = String(t).toLowerCase().replace(/[^a-z ]/g, ' ').trim(); return t.split(/\s+/).length <= 6 && /\b(stop|shut ?up|be quiet|quiet|silence)\b/.test(t) && !/\b(dont|don t|do not|never|the game|using|saying|making|adding)\b/.test(t); };
+  const wantsDM = t => /\b(dm|pm|private(ly)? message|message)\s+me\b|\bsend me a (dm|private message)\b/i.test(t) && !/^\s*(why|did|how|what)\b|\b(don'?t|do not|never|when|whenever|if|after|before|once)\b/i.test(t);
+  const wantsPost = t => !/^\s*(did|do|does|have|what|why|how|can you see)\b|\b(don'?t|do not|never|give me|tell me|show me|send me)\b/i.test(t) && (/\b(send|post|say|type|talk|write|share|announce|give|put)\b.{0,80}\b(in|to|on)\s+(the\s+|our\s+)?([\w-]+\s+){0,3}(gc|group ?chat|group)\b/i.test(t) || /\b(tell|announce to)\s+(them|the team|the group|the gc|everyone|the others)\b/i.test(t) || /\b(in|to)\s+(the\s+)?(gc|group ?chat)\b.{0,30}\b(send|post|say|type|write|tell)\b/i.test(t));
+  const sayAs = (c, a, t) => { const n = addMsg(c, { id: uid('m'), role: 'agent', agentId: a.id, name: a.name, text: t, t: Date.now() }); emit('msg', { chatId: c.id, msg: n }); emit('chat', chatMeta(c)); saveChat(c); };
+  const oneShot = async (c, a, sys, user) => { const { p, model } = modelFor(a); if (!p || !model) throw new Error('No model is available. Start Ollama.'); emit('status', { chatId: c.id, agentId: a.id, text: a.name + ' is thinking\u2026' }); try { return String(await chatOnce(p, model, [{ role: 'system', content: 'You are ' + a.name + ', ' + (a.role || 'AI') + '. ' + sys + (settings.knowledge || []).join(' ') }, { role: 'user', content: user }], { temperature: 0.6, maxTokens: 700 })).replace(/<think>[\s\S]*?<\/think>|<act[\s\S]*/gi, '').trim(); } finally { emit('status', { chatId: c.id, agentId: a.id, text: '' }); } };
+  let talk = null;
+  // meeting, debate and recap share one runner: each speaker sees what was said before
+  async function session(c, kind, topic) {
+    const me = talk = { stop: false }, boss = agentById(settings.managerId), in_ = agents.filter(a => !a.disabled && a !== boss && (c.type === 'dm' || c.members.some(v => v.agentId === a.id)));
+    try {
+      if (kind === 'recap') { const log = c.messages.filter(v => v.role !== 'system').slice(-40).map(v => (v.name || settings.userName) + ': ' + v.text.slice(0, 300)).join('\n'); const out = await oneShot(c, boss, 'List the decisions and open tasks from this chat in short lines. Only what was actually said. ', log); fs.appendFileSync(safeFile('memory.md'), '\n## ' + new Date().toLocaleDateString() + '\n' + out + '\n'); return sayAs(c, boss, out + '\n\nSaved to memory.md.'); }
+      const who = (kind === 'debate' ? in_.slice(0, 2) : in_.slice(0, 5)); if (who.length < (kind === 'debate' ? 2 : 1)) return sayAs(c, boss, kind === 'debate' ? 'A debate needs two other AIs.' : 'There is nobody else to meet with.');
+      let log = ''; const turns = kind === 'debate' ? [who[0], who[1], who[0], who[1]] : who;
+      for (const [i, a] of turns.entries()) { if (me.stop) return; const side = kind === 'debate' ? (i % 2 ? 'Argue against. ' : 'Argue for. ') : 'Give one concrete idea from your role. '; const out = await oneShot(c, a, side + 'Two or three sentences. Do not repeat others. ', 'Topic: ' + topic + '\nSo far:\n' + log); if (me.stop) return; log += a.name + ': ' + out + '\n'; sayAs(c, a, out); }
+      if (me.stop) return; const end = await oneShot(c, boss, 'Decide. Give the decision and next steps in a few short lines. ', 'Topic: ' + topic + '\n' + log); fs.appendFileSync(safeFile('minutes.md'), '\n## ' + topic + '\n' + log + 'Decision: ' + end + '\n'); sayAs(c, boss, end);
+    } catch (e) { if (boss) sayAs(c, boss, String(e.message).slice(0, 200)); } finally { if (talk === me) talk = null; }
+  }
+  function restoreFile(name) { const h = path.join(DIR, 'history'); let l = []; try { l = fs.readdirSync(h).filter(n => n.startsWith(encodeURIComponent(name) + '~')).sort(); } catch {} if (!l.length) return 'No older version of ' + name + '.'; const last = path.join(h, l[l.length - 1]); fs.copyFileSync(last, safeFile(name)); fs.rmSync(last); return 'Restored the previous version of ' + name + '.'; }
   function protocol(c, text) {
     if (command(c, text)) return true;
     text = text.replace(/^\s*@?(?:monday\s+)?pshut\b.*/i, 'protocol shutdown').replace(/^\s*p[ -]?safe?\b.*/i, 'protocol safety').replace(/^\s*p[ -]?res(ume)?\b.*/i, 'protocol resume');
-    const t = text.toLowerCase(), pm = t.match(/\bproto?c[oa]l\s+(shut ?down|safety|resume)\b/), quiet = /^\s*(everyone |all |you guys )?(stop|shut ?up|be quiet|quiet|silence)\b/.test(t) || /\b(everyone stop|shut up)\b/.test(t);
+    const t = text.toLowerCase(), pm = t.match(/\bproto?c[oa]l\s+(shut ?down|safety|resume)\b/), quiet = isQuiet(t);
     if (!pm && !quiet) return false;
     if (auto) auto.stop = true;
+    if (talk) talk.stop = true;
     for (const id of Object.keys(runs)) stopChat(id);
     for (const ch of Object.values(chats)) if (ch.autoTalk && ch.autoTalk.on) { ch.autoTalk.on = false; saveChat(ch); }
     let say = 'All AIs stopped talking.';
@@ -518,7 +556,7 @@ function create(ctx) {
     const esc = agent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); msg.text = msg.text.replace(new RegExp('^\\**' + esc + '\\**\\s*[:\\-\u2013]\\s*', 'i'), '').trim();
     const notes = !msg.interrupted ? applyAiCommands(agent, raw) : [];
     let acts = !msg.interrupted && agent.id !== 'quick' ? parseActs(raw).filter(x => !isRead(x)) : [];
-    if (acts.length) { let have = []; try { const o = provider('ollama'); if (o) have = (await listModels(o)).map(v => v.model); } catch {} acts = autoRun(tidy(acts, have).slice(0, 8), agent); if (!msg.text) msg.text = acts.some(x => x.status === 'waiting') ? 'One step needs your OK.' : 'Here is what I did.'; }
+    if (acts.length) { let have = []; try { const o = provider('ollama'); if (o) have = (await listModels(o)).map(v => v.model); } catch {} acts = autoRun(tidy(acts, have).slice(0, 8), agent); if (!msg.text) msg.text = acts.some(x => x.status === 'waiting') ? 'One step needs your OK.' : acts.length ? 'Here is what I did.' : 'I could not do that one.'; }
     run.retried = false; if (!raw.trim() && !run.stopped && chat.type === 'dm') notes.push('\u26A0 ' + agent.name + ' gave an empty answer. Send it again, or pick a different model.'); if (acts.length) msg.actions = acts;
     if ((!msg.text && !acts.length) || /^\[?\s*PASS\s*\]?\.?$/i.test(msg.text)) { chat.messages.splice(chat.messages.indexOf(msg), 1); emit('msg-drop', { chatId: chat.id, msgId: msg.id }); notes.forEach(n => { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: n, t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); }); saveChat(chat); return null; }
     if (opt.proactive) { chat.unread = (chat.unread || 0) + 1; }
@@ -727,8 +765,19 @@ function create(ctx) {
         const screen = typeof b.screen === 'string' && /^data:image\//.test(b.screen) && b.screen.length < 3e6 ? b.screen : ''; const um = addMsg(c, { id: uid('m'), role: 'user', name: settings.userName, text, images: images.length ? images : undefined, voice: b.voice ? true : undefined, screen: screen ? true : undefined, t: Date.now() }); c.unread = 0; settings.lastActive = Date.now(); emit('msg', { chatId: c.id, msg: um }); emit('chat', chatMeta(c)); saveChat(c); send(res, 200, { ok: true, msg: um });
         if (c.type === 'dm') { const a0 = agentById(c.members[0].agentId); if (a0 && a0.disabled) { const sm = addMsg(c, { id: uid('m'), role: 'system', text: a0.name + ' is turned off. Turn them on in AIs.', t: Date.now() }); emit('msg', { chatId: c.id, msg: sm }); saveChat(c); return; } }
         if (protocol(c, text)) return send(res, 200, { ok: true });
+        // "private message me ..." is carried out by the app, so it works with any model
+        if (wantsDM(text)) {
+          const who = agents.find(a => !a.disabled && new RegExp('\\b' + a.name.replace(/\W/g, '\\$&') + '\\b', 'i').test(text)) || (c.type === 'dm' ? agentById(c.members[0].agentId) : agentById(settings.managerId));
+          if (who && !who.disabled && who.id !== 'quick') {
+            const num = v => (String(v).match(/\b\d{3,}\b/g) || []).pop();
+            let body = num(text); if (!body && /\b(code|it|that)\b/i.test(text)) body = c.messages.slice(0, -1).reverse().map(v => num(v.text)).find(Boolean);
+            if (!body) { try { const { p, model } = modelFor(who); body = String(await chatOnce(p, model, [{ role: 'system', content: 'You are ' + who.name + '. Write only the private message the user asked you to send them. No preamble.' }, { role: 'user', content: text }], { temperature: 0.5 })).replace(/<think>[\s\S]*?<\/think>|<act[\s\S]*/gi, '').trim(); } catch {} }
+            const dm = c.type === 'dm' && c.members[0].agentId === who.id ? c : Object.values(chats).find(v => v.type === 'dm' && !v.temp && v.members[0] && v.members[0].agentId === who.id) || createChat({ type: 'dm', agentIds: [who.id] });
+            const n = addMsg(dm, { id: uid('m'), role: 'agent', agentId: who.id, name: who.name, text: body || 'I could not write that message. Check that my model is running.', t: Date.now() }); if (dm !== c) dm.unread = (dm.unread || 0) + 1; emit('msg', { chatId: dm.id, msg: n }); emit('chat', chatMeta(dm)); saveChat(dm);
+            if (dm !== c) { const sn = addMsg(c, { id: uid('m'), role: 'system', text: '\u2713 ' + who.name + ' sent you a private message', t: Date.now() }); emit('msg', { chatId: c.id, msg: sn }); saveChat(c); }
+            return send(res, 200, { ok: true }); } }
         const boss = agentById(settings.managerId), groups = Object.values(chats).filter(g => g.type === 'group' && g.members.some(v => v.agentId === settings.managerId));
-        if (c.type === 'dm' && boss && !boss.disabled && c.members[0].agentId === boss.id && groups.length && !/^\s*(did|do|does|have|what|why|how)\b/i.test(text) && /\b(send|post|say|type|talk|tell|give|share|announce)\b/i.test(text) && /\b(gc|group ?chat|group|team|them|everyone|people)\b/i.test(text)) {
+        if (c.type === 'dm' && boss && !boss.disabled && c.members[0].agentId === boss.id && groups.length && wantsPost(text)) {
           const g = groups.find(v => text.toLowerCase().replace(/\s/g, '').includes(v.title.toLowerCase().replace(/\s/g, ''))) || groups.sort((x, y) => y.updated - x.updated)[0];
           let say = ''; try { const { p, model } = modelFor(boss); say = String(await chatOnce(p, model, [{ role: 'system', content: 'You are Monday, the manager. Write only the message to post in your team group chat, carrying out the request. No preamble, no quotes.' }, { role: 'user', content: c.messages.filter(v => v.role === 'user').slice(-6).map(v => v.text).join('\n') }], { temperature: 0.5 })).replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<act[\s\S]*/i, '').trim(); } catch {}
           const post = (chat, body) => { const n = addMsg(chat, { id: uid('m'), role: 'agent', agentId: boss.id, name: boss.name, text: body, t: Date.now() }); emit('msg', { chatId: chat.id, msg: n }); emit('chat', chatMeta(chat)); saveChat(chat); };
@@ -759,6 +808,15 @@ function create(ctx) {
     if (p === '/api/files' && m === 'DELETE') { try { fs.unlinkSync(safeFile(u.searchParams.get('p'))); return send(res, 200, { ok: true }); } catch { return send(res, 404, { ok: false, error: 'Could not delete that file.' }); } }
     if (p === '/api/files' && m === 'GET') { try { const q = u.searchParams.get('p'); return send(res, 200, q ? { ok: true, text: fs.readFileSync(safeFile(q), 'utf8').slice(0, 200000) } : { ok: true, files: fs.readdirSync(safeFile('.'), { recursive: true }).filter(n => fs.statSync(safeFile(n)).isFile()).slice(0, 300) }); } catch (e) { return send(res, 404, { ok: false, error: 'Could not read that file.' }); } }
     if (p === '/api/perms') { if (m === 'POST') { if (!isLocal) return send(res, 403, { ok: false, error: 'Change permissions on the PC.' }); settings.perms = settings.perms || {}; settings.perms[b.id] = [].concat(b.perms || []).filter(k => PERMS[k]); saveSettings(); return send(res, 200, { ok: true }); } return send(res, 200, { ok: true, keys: Object.keys(PERMS), agents: agents.map(a => ({ id: a.id, name: a.name, perms: permsOf(a.id) })) }); }
+    if (p === '/api/board') { const f = safeFile('tasks.md'); let all = []; try { all = fs.readFileSync(f, 'utf8').split('\n').filter(l => /^- \[[ x~]\] /.test(l)); } catch {}
+      if (m === 'POST') { const i = +b.i, text = String(b.text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+        if (b.op === 'add' && text) all.push('- [ ] ' + (agents.some(a => a.name === b.ai) ? b.ai + ': ' : '') + text);
+        else if (b.op === 'move' && all[i] && ' ~x'.includes(b.to)) all[i] = '- [' + b.to + '] ' + all[i].slice(6);
+        else if (b.op === 'remove' && all[i]) all.splice(i, 1);
+        else if (b.op === 'start' && all[i]) { const job = all[i].slice(6), a = agents.find(v => job.startsWith(v.name + ': ')) || agentById(settings.managerId); if (!a || a.disabled) return send(res, 200, { ok: false, error: 'That AI is off.' }); all[i] = '- [~] ' + job; const dm = Object.values(chats).find(v => v.type === 'dm' && !v.temp && v.members[0].agentId === a.id) || createChat({ type: 'dm', agentIds: [a.id] }); runChat(dm, { type: 'user', text: 'Do this task now and save the result with write_file: ' + job }).catch(() => {}); }
+        fs.writeFileSync(f, all.join('\n') + '\n'); }
+      return send(res, 200, { ok: true, tasks: all.map(l => ({ s: l[3], text: l.slice(6) })), ais: agents.filter(a => !a.disabled).map(a => a.name) }); }
+    if (p === '/api/mission') { let tasks = [], files = []; try { tasks = fs.readFileSync(safeFile('tasks.md'), 'utf8').split('\n').filter(l => l.startsWith('- [')); } catch {} try { files = fs.readdirSync(safeFile('.'), { recursive: true }).filter(n => !/\.godot|\.import/.test(n)).map(n => ({ n, t: fs.statSync(safeFile(n)) })).filter(v => v.t.isFile()).sort((x, y) => y.t.mtimeMs - x.t.mtimeMs).slice(0, 8).map(v => v.n); } catch {} return send(res, 200, { ok: true, auto: !!auto, tasks, files, agents: agents.map(a => ({ name: a.name, role: a.role, model: a.model || 'default', off: !!a.disabled })) }); }
     if (p === '/api/audit' && m === 'GET') return send(res, 200, { ok: true, items: audit.slice(-100).reverse() });
     if ((mm = p.match(/^\/api\/audit\/([\w]+)\/undo$/)) && m === 'POST') { const e = audit.find(x => x.id === mm[1]); if (!e) return send(res, 404, { ok: false, error: 'Not found.' }); if (e.undone) return send(res, 400, { ok: false, error: 'Already undone.' }); const t = agentById(e.targetId); if (!t) return send(res, 404, { ok: false, error: 'That AI was deleted.' });
       SNAP.forEach(k => { const v = e.before[k]; t[k] = v === null ? (k === 'rules' ? [] : k === 'disabled' ? false : k === 'temperature' ? 0.8 : '') : v; }); e.undone = true; saveAgents(); saveAudit(); emit('agents', { agents }); emit('audit', {}); return send(res, 200, { ok: true }); }

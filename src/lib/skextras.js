@@ -6,6 +6,7 @@ const APPS = {
   servers: { name: 'SKServers LITE', folder: 'SKServers-LITE', blurb: 'Run and manage your Minecraft servers in a small window. The same servers as SKBox.', accent: '#22c55e' },
   music: { name: 'SKMusic LITE', folder: 'SKMusic-LITE', blurb: 'SKMusic with your playlists and folders, a mini overlay, controller, mouse and keyboard.', accent: '#ec4899' },
   ai: { name: 'SKAI', folder: 'SKAI', blurb: 'Chat with AI models running on your PC. Group chats where AIs talk to each other, rules and roles, and AIs that message you first. Works on your phone too.', accent: '#8b5cf6' },
+  pad: { name: 'SKPad', folder: 'SKPad', blurb: 'Draw pixel art sprites with animation frames and save them as PNG.', accent: '#22c55e' },
   mic: { name: 'SKMic', folder: 'SKMic', blurb: 'Hear yourself, set gain and volume, mute with a hotkey and show an overlay. No voice changers.', accent: '#f97316' }
 };
 const vcmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };

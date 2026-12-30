@@ -199,6 +199,30 @@ setInterval(() => { try { vault.tick(game); } catch {} }, 60000).unref();
 const libcheck = require('./lib/libcheck');
 ipcMain.handle('extras:do', async (_e, n, a) => {
   if (n === 'libScan') return libcheck.check(a && a.apps); n = String(n || ''); let r = await skx.run(n, a); if (r === null) r = await plus.run(n, a); if (r === null) r = await roms.run(n, a); if (r === null) r = await gameinfo.run(n, a); if (r === null) r = await servers.run(n, a); if (r === null) r = await vault.run(n, a); if (r === null) r = await playit.run(n, a); if (r === null) r = await appstore.run(n, a); if (r === null) r = await setupMod.run(n, a); if (r === null) r = await sysmode.run(n, a); if (r === null && n === 'musSignIn') r = await musicSignIn(a && a.user); if (r === null) r = await skmusic.run(n, a); return r !== null ? r : extras.run(n, a); });
+ipcMain.handle('sk:hub', (_e, what, arg) => {
+  const cp = require('child_process'), fsx = require('fs'), px = require('path'), { shell, clipboard } = require('electron');
+  const run = (c, a) => cp.execFile(c, a, { windowsHide: true }, () => {});
+  if (what === 'sleep') run('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']);
+  else if (what === 'lock') run('rundll32.exe', ['user32.dll,LockWorkStation']);
+  else if (what === 'restart' || what === 'off') run('shutdown', [what === 'off' ? '/s' : '/r', '/t', '5']);
+  else if (what === 'update') shell.openExternal('ms-settings:windowsupdate');
+  else if (what === 'chat') shell.openExternal('https://sksmpchat.netlify.app/chat');
+  else if (what === 'getTailscale') shell.openExternal('https://tailscale.com/download');
+  else if (what === 'copy') { clipboard.writeText(String(arg)); return { msg: 'Copied' }; }
+  else if (what === 'away') { global.skAway = !!arg; return { msg: arg ? 'Away play on: your Tailscale devices can connect' : 'Away play off' }; }
+  else if (what === 'tailscale') { const all = Object.values(require('os').networkInterfaces()).flat(); const n = all.find(v => v && v.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(v.address)); return { ip: n ? n.address : '' }; }
+  else if (what === 'godot') {
+    // SKAI keeps the game in its data folder; the Godot path comes from SKAI's settings
+    const shared = px.join(app.getPath('appData'), 'SKBox'), base = px.join(shared, 'skai'); let dir = base, cfg = {};
+    try { dir = JSON.parse(fsx.readFileSync(px.join(shared, 'skai-location.json'), 'utf8')).dir || base; } catch (e) {}
+    try { cfg = JSON.parse(fsx.readFileSync(px.join(dir, 'settings.json'), 'utf8')); } catch (e) {}
+    const game = px.join(dir, 'projects', 'game');
+    if (!cfg.godot || !fsx.existsSync(cfg.godot)) return { msg: 'First type /godot and its path in SKAI' };
+    if (!fsx.existsSync(px.join(game, 'project.godot'))) return { msg: 'No game yet. Ask SKAI to make one' };
+    cp.spawn(cfg.godot, (arg === 'edit' ? ['-e'] : []).concat('--path', game), { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); return { msg: 'Opening your game' };
+  }
+  return {};
+});
 // The main SKBox window must not react to the controller while the SK menu is in front.
 function lockUI() { try { if (win && !win.isDestroyed()) win.webContents.send('input-lock', !!overlayOpen || sysmode.deskOn()); if (helper && helper.ready) helper.padIn(padTest || overlayOpen); sysmode.applyDesk(); } catch {} }
 const splitArgs = s => (String(s || '').match(/"[^"]*"|\S+/g) || []).map(x => x.replace(/^"|"$/g, ''));

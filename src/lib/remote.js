@@ -7,6 +7,7 @@ const HTTP_PORT = 47822, DISC_PORT = 47821;
 const FILES = { '/': ['client.html', 'text/html; charset=utf-8'], '/client.html': ['client.html', 'text/html; charset=utf-8'], '/client.js': ['client.js', 'text/javascript; charset=utf-8'], '/client.css': ['client.css', 'text/css; charset=utf-8'] };
 
 function isLan(ip) {
+  if (global.skAway && /^(::ffff:)?100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(String(ip))) return true; // Tailscale, only while Away play is on
   ip = String(ip || '').replace(/^::ffff:/, '');
   return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|127\.)/.test(ip) || ip === '::1' || /^f[cd][0-9a-f]{2}:/i.test(ip) || /^fe80:/i.test(ip);
 }

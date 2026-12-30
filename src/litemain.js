@@ -51,7 +51,7 @@ function run(LITE) {
   }
   function openWin(id) {
     if (wins[id] && !wins[id].isDestroyed()) { const w = wins[id]; if (w.isMinimized()) w.restore(); w.show(); w.focus(); return w; }
-    const meta = { servers: [1020, 700], music: [1120, 740], mic: [480, 700], ai: [1180, 780] }[id], d = appDir(id); if (!meta || !d) return null;
+    const meta = { servers: [1020, 700], music: [1120, 740], mic: [480, 700], ai: [1180, 780], pad: [760, 860] }[id], d = appDir(id); if (!meta || !d) return null;
     const w = new BrowserWindow({ width: meta[0], height: meta[1], minWidth: id === 'mic' ? 420 : 760, minHeight: 520, title: APPS[id].name, backgroundColor: '#0e1116', icon: path.join(d, 'icon.png'), show: false, autoHideMenuBar: true,
       webPreferences: Object.assign({ contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: id === 'servers', devTools: !packaged }, id === 'ai' ? {} : { preload: path.join(__dirname, 'litePreload.js') }) });
     w.setMenuBarVisibility(false); wins[id] = w; w.once('ready-to-show', () => w.show());

@@ -6,6 +6,7 @@
     { id: 'skchat', name: 'SKchat', kind: 'web', url: 'https://sksmpchat.netlify.app/chat', art: 'assets/skchat.png', grad: 'linear-gradient(160deg,#0e4a5c,#0b1020)', tag: 'Chat, calls and friends' },
     { id: 'skmusic', name: 'SKMusic', kind: 'music', url: 'https://sksmpchat.netlify.app/skmusic', art: 'assets/skmusic.png', grad: 'linear-gradient(160deg,#6b1fa0,#14081f)', tag: 'Keeps playing while you game' },
     { id: 'skservers', name: 'SKServers', kind: 'screen', screen: 'servers', art: 'assets/skservers.svg', grad: 'linear-gradient(160deg,#14532d,#052e16)', tag: 'Make and run Minecraft servers' },
+    { id: 'skhub', name: 'SK Hub', kind: 'hub', art: 'assets/skextras.png', grad: 'linear-gradient(160deg,#4c1d95,#0b1020)', tag: 'Console mode, friends, play away from home, create' },
     { id: 'skextras', name: 'SKExtras', kind: 'extras', art: 'assets/skextras.png', grad: 'linear-gradient(160deg,#0c4a6e,#0b1020)', tag: 'Install SKServers LITE, SKMusic LITE and SKMic' },
     { id: 'skstore', name: 'SKStore', kind: 'screen', screen: 'store', art: 'assets/skstore.svg', grad: 'linear-gradient(160deg,#1e3a8a,#0b1020)', tag: 'Featured games and apps' },
   ];
@@ -240,10 +241,35 @@
   sk.on('queue:next', q => { if (!q || S.game || ['boot', 'start', 'welcome', 'profiles'].includes(S.screen)) return; const a = allApps().find(x => x.id === q.id); if (!a) return; confirm('Up next: ' + a.name, 'It is first in your Up next list. Start it now?', 'Play', () => openApp(a), false); });
   const infoLine = a => { const i = (S.infoMap || {})[a.id]; return i && i.genres && i.genres.length ? i.genres.slice(0, 2).join(' / ') + (i.released ? ' \u00B7 ' + String(i.released).slice(-4) : '') : ''; };
   // a friendly one-line description of an app that never shows its file path
-  const kindLine = a => { if (a.tag) return a.tag; if (a.kind === 'web') return 'Web app'; if (a.kind === 'music') return 'Music'; if (a.kind === 'screen' || a.kind === 'extras') return 'SKBox app'; if (a.sys) return String(a.sys); const e = String(a.exe || ''); if (/^steam:|store\.steampowered|steam:\/\//i.test(e) || a.src === 'steam') return 'Steam game'; if (/^com\.epicgames|epicgames/i.test(e) || a.src === 'epic') return 'Epic game'; if (/^[a-z][a-z0-9+.-]*:\/\//i.test(e)) return a.src || 'Game launcher'; if (/\.lnk$/i.test(e)) return 'Shortcut'; return 'PC game'; };
+  const kindLine = a => { if (a.tag) return a.tag; if (a.kind === 'web') return 'Web app'; if (a.kind === 'music') return 'Music'; if (a.kind === 'screen' || a.kind === 'extras' || a.kind === 'hub') return 'SKBox app'; if (a.sys) return String(a.sys); const e = String(a.exe || ''); if (/^steam:|store\.steampowered|steam:\/\//i.test(e) || a.src === 'steam') return 'Steam game'; if (/^com\.epicgames|epicgames/i.test(e) || a.src === 'epic') return 'Epic game'; if (/^[a-z][a-z0-9+.-]*:\/\//i.test(e)) return a.src || 'Game launcher'; if (/\.lnk$/i.test(e)) return 'Shortcut'; return 'PC game'; };
   const descLine = a => { const i = (S.infoMap || {})[a.id]; const d = i && (i.short || i.description || i.about); return d ? String(d).replace(/<[^>]+>/g, '').slice(0, 150) + (String(d).length > 150 ? '\u2026' : '') : ''; };
   const playInfo = a => { const x = (S.stats || {})[a.id]; if (!x || (!x.ms && !x.last)) return a.kind ? '' : [infoLine(a), 'Not played yet'].filter(Boolean).join(' \u00B7 '); return [infoLine(a), x.ms ? fmtPlay(x.ms) : '', x.last ? 'last ' + fmtAgo(x.last) : ''].filter(Boolean).join(' \u00B7 '); };
   const topGenres = () => { const c = {}; Object.values(S.infoMap || {}).forEach(i => (i.genres || []).forEach(g => { c[g] = (c[g] || 0) + 1; })); return Object.keys(c).filter(g => c[g] >= 2).sort((a, b) => c[b] - c[a]).slice(0, 8); };
+  // SK Hub: controller menus for console mode, friends, away play and creating
+  const hubGet = k => { try { return localStorage.getItem('skhub.' + k) || ''; } catch (e) { return ''; } }, hubSet = (k, v) => { try { localStorage.setItem('skhub.' + k, v); } catch (e) {} };
+  if (hubGet('away') === '1') window.skbox.hub('away', true);
+  const hubDo = async (what, arg) => { const r = await window.skbox.hub(what, arg); if (r && r.msg) toast(r.msg); return r; };
+  const hubSure = (title, what) => confirm(title + '?', 'Unsaved game progress will be lost.', title, () => hubDo(what));
+  const sinceText = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min' : Math.round(m / 60) + ' h'; };
+  function skHub() { const who = hubGet('who'); menu('SK Hub' + (who ? ' \u00B7 ' + who : ''), [{ label: 'Console', fn: hubConsole }, { label: 'Friends', fn: hubFriends }, { label: 'Play away from home', fn: hubAway }, { label: 'Creator', fn: hubCreate }]); }
+  function hubConsole() {
+    const users = hubGet('users').split('|').filter(Boolean);
+    menu('Console', users.map(u => ({ label: (u === hubGet('who') ? '\u2713 ' : '') + 'Play as ' + u, fn: () => { hubSet('who', u); toast('Hi ' + u); } })).concat([
+      { label: 'Add a player', fn: () => osk({ title: 'Player name', value: '', submitLabel: 'Add', onDone: v => { v = (v || '').replace(/\|/g, '').trim().slice(0, 20); if (v) { hubSet('users', users.filter(u => u !== v).concat(v).join('|')); hubSet('who', v); toast('Hi ' + v); } } }) },
+      { label: 'Sleep', fn: () => hubDo('sleep') }, { label: 'Lock', fn: () => hubDo('lock') }, { label: 'Windows Update', fn: () => hubDo('update') },
+      { label: 'Restart PC', fn: () => hubSure('Restart', 'restart') }, { label: 'Shut down PC', fn: () => hubSure('Shut down', 'off') }]));
+  }
+  function hubFriends() {
+    const names = hubGet('friends').split('|').filter(Boolean);
+    menu('Friends', [{ label: 'Open SKchat (messages and calls)', fn: () => hubDo('chat') }].concat(names.map(n => ({ label: n + ' \u00B7 copy an invite', fn: () => hubDo('copy', 'Hey ' + n + ', hop on SKchat, I want to play! https://sksmpchat.netlify.app/chat') })), [{ label: 'Add a friend', fn: () => osk({ title: 'Friend name', value: '', submitLabel: 'Add', onDone: v => { v = (v || '').replace(/\|/g, '').trim().slice(0, 20); if (v) { hubSet('friends', names.concat(v).join('|')); toast(v + ' added'); } } }) }]));
+  }
+  async function hubAway() {
+    const r = await window.skbox.hub('tailscale'), on = hubGet('away') === '1';
+    menu('Play away from home', [{ label: on ? 'Away play: ON (turn off)' : 'Away play: off (turn on)', fn: () => { hubSet('away', on ? '' : '1'); hubDo('away', !on); } },
+      { label: r.ip ? 'Your away address: ' + r.ip + ' (copy)' : 'Tailscale not found: get it', fn: () => r.ip ? hubDo('copy', r.ip) : hubDo('getTailscale') },
+      { label: 'How to connect', fn: () => confirm('Away play', 'Install Tailscale on this PC and your phone or laptop, using the same account. Turn Away play on, turn on Remote play, then open your usual Remote play page using the away address instead.', 'OK', () => {}) }]);
+  }
+  function hubCreate() { menu('Creator', [{ label: 'SKPad (draw sprites) and SKAI (your AI team)', fn: () => go('extras') }, { label: 'Open my game in Godot', fn: () => hubDo('godot', 'edit') }, { label: 'Play my game', fn: () => hubDo('godot', 'run') }]); }
   function tileEl(a) {
     const t = nav(el('button', 'tile' + (a.add ? ' add' : '') + (a.lib ? ' lib' : '')));
     let art;
@@ -537,6 +563,7 @@
     if (a.kind) { sk.stats.touch(a.id); (S.stats = S.stats || {})[a.id] = Object.assign({ ms: 0, n: 0 }, S.stats[a.id], { last: Date.now() }); }
     if (a.kind === 'screen') { go(a.screen); return; }
     if (a.kind === 'music') { go('music'); return; }
+    if (a.kind === 'hub') { skHub(); return; }
     if (a.kind === 'extras') { go('extras'); return; }
     if (a.kind === 'web') { go('web', { app: a }); return; }
     const payload = replace => ({ id: a.id, name: a.name, exe: a.exe, args: a.args, cover: a.cover, fs: a.fs || 'auto', compat: !!a.compat, replace: !!replace });
