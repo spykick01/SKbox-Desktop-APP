@@ -189,7 +189,9 @@ function create(ctx) {
       await get('https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin', 'a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002', WMODEL);
     } catch {} finally { whBusy = false; }
   }
-  function transcribe(wav) {
+  let sttQueue = Promise.resolve();
+  function transcribe(wav) { const next = sttQueue.then(() => transcribeOne(wav)); sttQueue = next.catch(() => {}); return next; }
+  function transcribeOne(wav) {
     const f = path.join(os.tmpdir(), uid('skai') + '.wav'); fs.writeFileSync(f, wav);
     const exe = whExe();
     if (exe && fs.existsSync(WMODEL)) return new Promise((res, rej) => cp.execFile(exe, ['-m', WMODEL, '-f', f, '-nt', '-np', '-l', 'en', '--prompt', 'Names: ' + agents.map(a => a.name).join(', ')], { timeout: 180000, windowsHide: true }, (e, out) => { fs.rm(f, () => {}); e ? rej(new Error('Whisper failed to run.')) : res(String(out).replace(/\[[^\]]*\]|\([^)]*\)/g, '').replace(/\s+/g, ' ').trim()); }));
@@ -300,6 +302,7 @@ function create(ctx) {
     s += '\nYou CAN make real art and sound. Sprite: <act type="make_sprite" path="game/art/hero.png">16 lines of 16 letters</act> with . see-through, k black, w white, e grey, r red, o orange, y yellow, g green, d dark green, b blue, c light blue, p purple, n brown, s skin. Sound: <act type="make_sound" path="game/sfx/coin.wav" kind="coin"/> with kind coin, jump, hit, sword, heal, door or secret.';
     s += chat.type === 'dm' ? '\nYou are now in your PRIVATE chat with ' + settings.userName + '. Messages here are private messages and you can read them. Anything you write here is your private message to them.' : '\nYou are now in a group chat. Just write your reply: it appears here by itself, so never use post_message for this group and never write "Posted in".' + (agent.seesPrivate ? ' You also receive what ' + settings.userName + ' sends you in your private chat (shown as your memory). Never say you cannot read private messages.' : '');
     if (/program|cod|manager|level|design/i.test(agent.role || '')) s += codeMemory();
+    if (chat.type === 'group') s += '\nWrite only your own words. Never write a line for ' + (settings.userName || 'SK') + ' or another AI, and never start with a name and a colon.';
     s += '\nHow to work: do the task asked, directly. Do not add small talk or invent a character. If something is unclear, ask one short question. If you do not know, say so. For code, give complete working code.';
     if ((settings.knowledge || []).length) s += '\n\nThings the user has taught all AIs:\n- ' + settings.knowledge.join('\n- ');
     if (chat.rules) s += '\n\nGroup rules (everyone follows these):\n' + chat.rules;
@@ -514,7 +517,9 @@ function create(ctx) {
   async function makeImage(c, a, prompt) {
     let data = null, how = 'Stable Diffusion';
     try { const r = await fetch('http://127.0.0.1:7860/sdapi/v1/txt2img', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt, steps: 20, width: 512, height: 512 }), signal: AbortSignal.timeout(180000) }); const j = await r.json(); if (j.images && j.images[0]) data = Buffer.from(j.images[0], 'base64'); } catch {}
-    if (!data) { how = 'pixel art'; const rows = await oneShot(c, a, 'Draw the requested picture as pixel art: exactly 16 lines of exactly 16 letters, nothing else. . is empty, k black, w white, e grey, r red, o orange, y yellow, g green, d dark green, b blue, c light blue, p purple, n brown, s skin. ', prompt); data = pngFrom(rows.split('\n').map(l => l.trim()).filter(l => /^[.kweroygdbcpns]{4,}$/.test(l)).join('\n')); }
+    if (!data) { how = 'pixel art'; let grid = '';
+      for (let i = 0; i < 3 && !grid; i++) grid = spriteRows(await oneShot(c, a, 'Output ONLY a picture made of letters: 12 lines, 12 letters each, no spaces, no words. Letters: . empty, k black, w white, r red, g green, b blue, y yellow, n brown, s skin. Example of a heart:\n............\n..rr....rr..\n.rrrr..rrrr.\n.rrrrrrrrrr.\n.rrrrrrrrrr.\n..rrrrrrrr..\n...rrrrrr...\n....rrrr....\n.....rr.....\n............\n............\n............\n', 'Draw: ' + prompt));
+      if (!grid) throw new Error(a.name + '\u2019s model could not draw it after 3 tries. Give ' + a.name + ' a stronger model (qwen2.5:7b), or use SKPad.'); data = pngFrom(grid); }
     fs.mkdirSync(safeFile('images'), { recursive: true }); const name = 'images/img-' + Date.now() + '.png'; fs.writeFileSync(safeFile(name), data);
     const n = addMsg(c, { id: uid('m'), role: 'agent', agentId: a.id, name: a.name, text: 'Here is your picture (' + how + ').', actions: [{ id: uid('x'), type: 'make_image', args: { path: name }, body: '', status: 'done', result: 'Saved ' + name }], t: Date.now() }); emit('msg', { chatId: c.id, msg: n }); emit('chat', chatMeta(c)); saveChat(c);
   }
@@ -526,6 +531,19 @@ function create(ctx) {
     return out;
   }
   const codeMemory = () => { try { const files = fs.readdirSync(safeFile('.'), { recursive: true }).filter(n => /\.(gd|tscn|py|js|cs|cpp|md)$/i.test(n) && !/\.godot[\\/]/.test(n)).map(n => ({ n, t: fs.statSync(safeFile(n)).mtimeMs })).sort((a, b) => b.t - a.t); let body = ''; for (const f of files) { if (body.length > 3500) break; body += '\n--- ' + f.n + ' ---\n' + fs.readFileSync(safeFile(f.n), 'utf8').slice(0, 1500); } return files.length ? '\nProject files (your saved memory of the code): ' + files.slice(0, 30).map(f => f.n).join(', ') + body : ''; } catch { return ''; } };
+  // models write grids with spaces, capitals, bullets or code fences: tidy those up before judging them
+  function spriteRows(t) {
+    const rows = String(t).toLowerCase().split('\n').map(l => l.replace(/^\s*(\d+[.:)]|[-*>])\s+/, '').replace(/[\s|`,"']/g, '').replace(/[_\-]/g, '.')).filter(l => l.length >= 4 && /^[.kweroygdbcpns]+$/.test(l)).slice(0, 32);
+    const w = Math.max(0, ...rows.map(r => r.length)); return rows.length >= 4 ? rows.map(r => r.padEnd(w, '.').slice(0, 32)).join('\n') : '';
+  }
+  // an AI only gets to speak for itself
+  function ownWords(text, agent) {
+    const names = agents.filter(a => a.id !== agent.id).map(a => a.name).concat(settings.userName || 'SK', 'SK', 'Sir', 'User');
+    const esc = n => String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), other = new RegExp('^\\s*\\**(' + names.map(esc).join('|') + ')\\**\\s*:\\s*', 'i'), own = new RegExp('^\\s*\\**' + esc(agent.name) + '\\**\\s*:\\s*', 'i');
+    const lines = String(text).replace(other, '').split('\n'), keep = [];
+    for (let i = 0; i < lines.length; i++) { if (i && other.test(lines[i])) break; keep.push(lines[i].replace(own, '')); }
+    return keep.join('\n').replace(/\[\s*$/, '').trim();
+  }
   function protocol(c, text) {
     if (command(c, text)) return true;
     text = text.replace(/^\s*@?(?:monday\s+)?pshut\b.*/i, 'protocol shutdown').replace(/^\s*p[ -]?safe?\b.*/i, 'protocol safety').replace(/^\s*p[ -]?res(ume)?\b.*/i, 'protocol resume');
@@ -574,7 +592,7 @@ function create(ctx) {
     const notes = !msg.interrupted ? applyAiCommands(agent, raw) : [];
     let acts = !msg.interrupted && agent.id !== 'quick' ? parseActs(raw).filter(x => !isRead(x)) : [];
     if (acts.length) { let have = []; try { const o = provider('ollama'); if (o) have = (await listModels(o)).map(v => v.model); } catch {} acts = autoRun(tidy(acts, have).slice(0, 8), agent); if (!msg.text) msg.text = acts.some(x => x.status === 'waiting') ? 'One step needs your OK.' : acts.length ? 'Here is what I did.' : 'I could not do that one.'; }
-    run.retried = false; if (!raw.trim() && !run.stopped && chat.type === 'dm') notes.push('\u26A0 ' + agent.name + ' gave an empty answer. Send it again, or pick a different model.'); if (!msg.interrupted && agent.id !== 'quick' && can(agent, 'write_file') && !acts.some(x => x.type === 'write_file')) acts.push(...keepCode(agent, msg.text)); if (acts.length) msg.actions = acts;
+    run.retried = false; if (!raw.trim() && !run.stopped && chat.type === 'dm') notes.push('\u26A0 ' + agent.name + ' gave an empty answer. Send it again, or pick a different model.'); msg.text = ownWords(msg.text, agent); if (!msg.interrupted && agent.id !== 'quick' && can(agent, 'write_file') && !acts.some(x => x.type === 'write_file')) acts.push(...keepCode(agent, msg.text)); if (acts.length) msg.actions = acts;
     if ((!msg.text && !acts.length) || /^\[?\s*PASS\s*\]?\.?$/i.test(msg.text)) { chat.messages.splice(chat.messages.indexOf(msg), 1); emit('msg-drop', { chatId: chat.id, msgId: msg.id }); notes.forEach(n => { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: n, t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); }); saveChat(chat); return null; }
     if (opt.proactive) { chat.unread = (chat.unread || 0) + 1; }
     emit('msg-end', { chatId: chat.id, msg }); notes.forEach(n => { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: n, t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); });
@@ -794,7 +812,9 @@ function create(ctx) {
             if (dm !== c) { const sn = addMsg(c, { id: uid('m'), role: 'system', text: '\u2713 ' + who.name + ' sent you a private message', t: Date.now() }); emit('msg', { chatId: c.id, msg: sn }); saveChat(c); }
             return send(res, 200, { ok: true }); } }
         if (/\b(generate|make|create|draw|send|show)\b.{0,30}\b(image|picture|png|photo|drawing|sprite|art)\b/i.test(text) && !/^\s*(why|how|did)\b|\b(don'?t|do not)\b|\bai\b/i.test(text)) {
-          const a = mentions(text, c)[0] || agentById((c.members[0] || {}).agentId); if (a && !a.disabled) { makeImage(c, a, text).catch(e => { const n = addMsg(c, { id: uid('m'), role: 'system', text: 'No picture was made: ' + String(e.message).slice(0, 150), t: Date.now() }); emit('msg', { chatId: c.id, msg: n }); saveChat(c); }); return send(res, 200, { ok: true }); } }
+          const a = mentions(text, c)[0] || c.members.map(v => agentById(v.agentId)).find(v => v && /art/i.test(v.role)) || agentById((c.members[0] || {}).agentId); if (a && !a.disabled) {
+          let old = []; if (/\bshow\b/i.test(text)) { try { old = fs.readdirSync(safeFile('.'), { recursive: true }).filter(n => /\.png$/i.test(n)).map(n => ({ n: n.replace(/\\/g, '/'), t: fs.statSync(safeFile(n)).mtimeMs })).sort((x, y) => y.t - x.t).slice(0, 4); } catch {} }
+          if (old.length) { const m = addMsg(c, { id: uid('m'), role: 'agent', agentId: a.id, name: a.name, text: 'The newest pictures in the project:', actions: old.map(o => ({ id: uid('x'), type: 'make_image', args: { path: o.n }, body: '', status: 'done', result: o.n })), t: Date.now() }); emit('msg', { chatId: c.id, msg: m }); saveChat(c); return send(res, 200, { ok: true }); } makeImage(c, a, text).catch(e => { const n = addMsg(c, { id: uid('m'), role: 'system', text: 'No picture was made: ' + String(e.message).slice(0, 150), t: Date.now() }); emit('msg', { chatId: c.id, msg: n }); saveChat(c); }); return send(res, 200, { ok: true }); } }
         const boss = agentById(settings.managerId), groups = Object.values(chats).filter(g => g.type === 'group' && g.members.some(v => v.agentId === settings.managerId));
         if (c.type === 'dm' && boss && !boss.disabled && c.members[0].agentId === boss.id && groups.length && wantsPost(text)) {
           const g = groups.find(v => text.toLowerCase().replace(/\s/g, '').includes(v.title.toLowerCase().replace(/\s/g, ''))) || groups.sort((x, y) => y.updated - x.updated)[0];
@@ -868,7 +888,15 @@ function create(ctx) {
       send(res, 200, fs.readFileSync(f), MIME[path.extname(f).toLowerCase()] || 'application/octet-stream', { 'cache-control': 'no-cache' });
     } catch (e) { try { send(res, 500, { ok: false, error: String((e && e.message) || e).slice(0, 160) }); } catch {} }
   }
+  // Ollama started without a console makes Windows open a terminal for every model it loads.
+  // Restart it once inside a hidden console; everything it launches then stays hidden.
+  function hideOllama() {
+    if ((ctx.platform || process.platform) !== 'win32') return;
+    const script = "$m=[Environment]::GetEnvironmentVariable('OLLAMA_MODELS','User'); if($m){$env:OLLAMA_MODELS=$m}; $c=Get-Command ollama -ErrorAction SilentlyContinue; if($c){ Get-Process 'ollama app','ollama','ollama_llama_server','llama-server' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 1; Start-Process -FilePath $c.Source -ArgumentList 'serve' -WindowStyle Hidden }";
+    cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { windowsHide: true, timeout: 30000 }, () => {});
+  }
   async function start() {
+  hideOllama();
   if (!settings.reset144) { if (agents.length) { try { fs.writeFileSync(path.join(DIR, 'agents-before-reset.json'), JSON.stringify(agents, null, 2)); } catch {} for (const ch of Object.values(chats)) if (ch.members.some(v => v.agentId !== 'quick')) removeChat(ch.id); agents = []; saveAgents(); } settings.managerId = ''; settings.reset144 = true; saveSettings(); }
   // Monday: the ready-made manager
   if (!agents.some(a => a.id === settings.managerId)) { let m = agents.find(a => /^monday/i.test(a.name)); if (!m) { m = cleanAgent({ name: 'Monday' }); agents.push(m); }

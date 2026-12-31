@@ -21,7 +21,7 @@ class HelperClient extends EventEmitter {
       if (gone) return; gone = true; if (this.child === child) { this.child = null; this.ready = false; }
       if (this.stopped) return;
       if (this.mode === 'exe' && !this.everReady && this.opts.script) { this.mode = 'script'; this.emit('error-line', 'The helper program would not start' + (why ? ' (' + why + ')' : '') + ', trying the PowerShell way.'); this.restarts = 0; setTimeout(() => this.start(), 300); return; }
-      if (this.restarts < 3) { this.restarts++; setTimeout(() => this.start(), 1500); }
+      this.total = (this.total || 0) + 1; if (this.restarts < 3 && this.total <= 6) { this.restarts++; setTimeout(() => this.start(), 1500); }
     };
     child.on('exit', () => over(''));
     child.on('error', e => { this.emit('error-line', e.message); over(e.code || e.message); });
