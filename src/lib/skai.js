@@ -78,7 +78,7 @@ function create(ctx) {
   async function* chatStream(p, model, messages, opt, signal) {
     opt = opt || {}; if (!allowedOut(p.url)) throw offlineErr();
     if (p.kind === 'ollama') {
-      const body = { model, stream: true, keep_alive: '15m', keep_alive: '30m', options: { temperature: opt.temperature == null ? 0.8 : opt.temperature, num_predict: opt.maxTokens || 3000, num_ctx: 6144 }, messages: messages.map(m => m.images && m.images.length ? { role: m.role, content: m.content, images: m.images.map(imgB64) } : { role: m.role, content: m.content }) };
+      const body = { model, stream: true, keep_alive: '15m', keep_alive: '30m', options: { temperature: opt.temperature == null ? 0.8 : opt.temperature, num_predict: opt.maxTokens || 3000, num_ctx: 8192 }, messages: messages.map(m => m.images && m.images.length ? { role: m.role, content: m.content, images: m.images.map(imgB64) } : { role: m.role, content: m.content }) };
       const r = await F(purl(p, '/api/chat'), { method: 'POST', headers: hdr(p), body: JSON.stringify(body), signal }); if (!r.ok) throw new Error(await errText(r, p));
       for await (const l of lines(r.body)) { let j; try { j = JSON.parse(l); } catch { continue; } if (j.error) throw new Error(j.error); if (j.message && j.message.content) yield j.message.content; if (j.done) return; }
     } else {
@@ -167,7 +167,7 @@ function create(ctx) {
     }
     const a = x.args, find = n => agents.find(g => g.name.toLowerCase() === String(n).trim().toLowerCase());
     if (x.type === 'write_file' && /^game\/.*\.gd$/i.test(a.path)) { const f = safeFile(a.path); if (fs.existsSync(f)) fs.copyFileSync(f, f + '.bak'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, x.body); return 'Saved ' + a.path + '. ' + (godot() ? checkGame() : ''); }
-      if (x.type === 'write_file') { if (/\.(png|jpe?g|gif|webp|mp3|wav|mp4|glb|fbx|obj|exe)$/i.test(a.path)) throw new Error('AIs can only write text and code. No picture, sound or model file was made.'); const f = safeFile(a.path); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, x.body); return 'Saved ' + f; }
+      if (x.type === 'write_file') { if (/\.(png|jpe?g|gif|webp|mp3|wav|mp4|glb|fbx|obj|exe)$/i.test(a.path)) throw new Error('write_file is for text only. For pictures use make_sprite, or ask me to make an image.'); const f = safeFile(a.path); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, x.body); return 'Saved ' + f; }
     if (x.type === 'download_model') { if (!settings.internet) throw offlineErr(); startPull('ollama', a.model); return 'Download started: ' + a.model + ' (progress is on the Models page)'; }
     if (x.type === 'create_ai') { if (!a.name || find(a.name)) throw new Error('Give a new, unused name.'); const n = cleanAgent({ name: a.name, role: a.role, model: a.model, provider: a.model ? 'ollama' : '', persona: x.body }); agents.push(n); saveAgents(); emit('agents', { agents }); return 'Created ' + n.name + ' using ' + (n.model || 'your default model'); }
     if (x.type === 'delete_ai') { const g = find(a.name); if (!g || g.id === settings.managerId) throw new Error('No such AI, or it is Monday.'); agents = agents.filter(v => v.id !== g.id); for (const ch of Object.values(chats)) if (ch.members.some(v => v.agentId === g.id)) { ch.members = ch.members.filter(v => v.agentId !== g.id); if (ch.type === 'dm' || !ch.members.length) removeChat(ch.id); else saveChat(ch); } saveAgents(); emit('agents', { agents }); return 'Deleted ' + g.name; }
@@ -299,6 +299,7 @@ function create(ctx) {
     if (/program|cod|manager|level|design/i.test(agent.role || '')) s += '\nGodot 4 guide: project is in game/. Read a file before changing it, then write the whole file back. Use GDScript 2: extends, @export, @onready, signal.emit(), await, velocity then move_and_slide() with no arguments. Never use Godot 3 words (KinematicBody2D, yield, export var, instance()). Top-down player = CharacterBody2D with CollisionShape2D. One small feature per step: player, walls, camera, enemy, health, dialogue, items. After writing, use <act type="check_game"/> and fix every error before saying it is done.';
     s += '\nYou CAN make real art and sound. Sprite: <act type="make_sprite" path="game/art/hero.png">16 lines of 16 letters</act> with . see-through, k black, w white, e grey, r red, o orange, y yellow, g green, d dark green, b blue, c light blue, p purple, n brown, s skin. Sound: <act type="make_sound" path="game/sfx/coin.wav" kind="coin"/> with kind coin, jump, hit, sword, heal, door or secret.';
     s += chat.type === 'dm' ? '\nYou are now in your PRIVATE chat with ' + settings.userName + '. Messages here are private messages and you can read them. Anything you write here is your private message to them.' : '\nYou are now in a group chat. Just write your reply: it appears here by itself, so never use post_message for this group and never write "Posted in".' + (agent.seesPrivate ? ' You also receive what ' + settings.userName + ' sends you in your private chat (shown as your memory). Never say you cannot read private messages.' : '');
+    if (/program|cod|manager|level|design/i.test(agent.role || '')) s += codeMemory();
     s += '\nHow to work: do the task asked, directly. Do not add small talk or invent a character. If something is unclear, ask one short question. If you do not know, say so. For code, give complete working code.';
     if ((settings.knowledge || []).length) s += '\n\nThings the user has taught all AIs:\n- ' + settings.knowledge.join('\n- ');
     if (chat.rules) s += '\n\nGroup rules (everyone follows these):\n' + chat.rules;
@@ -509,6 +510,22 @@ function create(ctx) {
     } catch (e) { if (boss) sayAs(c, boss, String(e.message).slice(0, 200)); } finally { if (talk === me) talk = null; }
   }
   function restoreFile(name) { const h = path.join(DIR, 'history'); let l = []; try { l = fs.readdirSync(h).filter(n => n.startsWith(encodeURIComponent(name) + '~')).sort(); } catch {} if (!l.length) return 'No older version of ' + name + '.'; const last = path.join(h, l[l.length - 1]); fs.copyFileSync(last, safeFile(name)); fs.rmSync(last); return 'Restored the previous version of ' + name + '.'; }
+  // a picture that really shows up: Stable Diffusion if it is running, otherwise pixel art drawn by the model
+  async function makeImage(c, a, prompt) {
+    let data = null, how = 'Stable Diffusion';
+    try { const r = await fetch('http://127.0.0.1:7860/sdapi/v1/txt2img', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt, steps: 20, width: 512, height: 512 }), signal: AbortSignal.timeout(180000) }); const j = await r.json(); if (j.images && j.images[0]) data = Buffer.from(j.images[0], 'base64'); } catch {}
+    if (!data) { how = 'pixel art'; const rows = await oneShot(c, a, 'Draw the requested picture as pixel art: exactly 16 lines of exactly 16 letters, nothing else. . is empty, k black, w white, e grey, r red, o orange, y yellow, g green, d dark green, b blue, c light blue, p purple, n brown, s skin. ', prompt); data = pngFrom(rows.split('\n').map(l => l.trim()).filter(l => /^[.kweroygdbcpns]{4,}$/.test(l)).join('\n')); }
+    fs.mkdirSync(safeFile('images'), { recursive: true }); const name = 'images/img-' + Date.now() + '.png'; fs.writeFileSync(safeFile(name), data);
+    const n = addMsg(c, { id: uid('m'), role: 'agent', agentId: a.id, name: a.name, text: 'Here is your picture (' + how + ').', actions: [{ id: uid('x'), type: 'make_image', args: { path: name }, body: '', status: 'done', result: 'Saved ' + name }], t: Date.now() }); emit('msg', { chatId: c.id, msg: n }); emit('chat', chatMeta(c)); saveChat(c);
+  }
+  // code written in a reply is kept as a project file, so it is not lost when the chat scrolls on
+  function keepCode(agent, text) {
+    const out = [], ext = { gdscript: 'gd', gd: 'gd', python: 'py', javascript: 'js', js: 'js', csharp: 'cs', cpp: 'cpp', json: 'json', html: 'html' };
+    for (const m of String(text).matchAll(/```(\w*)[^\n]*\n([\s\S]*?)```/g)) { if (m[2].split('\n').length < 4) continue; const named = (m[2].split('\n')[0] + ' ' + text.slice(Math.max(0, m.index - 80), m.index)).match(/[\w][\w\-\/]*\.(gd|tscn|py|js|cs|cpp|json|html|md)\b/i); const p = named ? named[0] : 'code/' + agent.name.replace(/\W/g, '') + '-' + Date.now() + out.length + '.' + (ext[m[1].toLowerCase()] || 'txt');
+      const x = { id: uid('x'), type: 'write_file', args: { path: p }, body: m[2], status: 'waiting' }; try { if (!fs.existsSync(safeFile(p))) { x.result = doAction(x, agent); x.status = 'done'; } out.push(x); } catch {} }
+    return out;
+  }
+  const codeMemory = () => { try { const files = fs.readdirSync(safeFile('.'), { recursive: true }).filter(n => /\.(gd|tscn|py|js|cs|cpp|md)$/i.test(n) && !/\.godot[\\/]/.test(n)).map(n => ({ n, t: fs.statSync(safeFile(n)).mtimeMs })).sort((a, b) => b.t - a.t); let body = ''; for (const f of files) { if (body.length > 3500) break; body += '\n--- ' + f.n + ' ---\n' + fs.readFileSync(safeFile(f.n), 'utf8').slice(0, 1500); } return files.length ? '\nProject files (your saved memory of the code): ' + files.slice(0, 30).map(f => f.n).join(', ') + body : ''; } catch { return ''; } };
   function protocol(c, text) {
     if (command(c, text)) return true;
     text = text.replace(/^\s*@?(?:monday\s+)?pshut\b.*/i, 'protocol shutdown').replace(/^\s*p[ -]?safe?\b.*/i, 'protocol safety').replace(/^\s*p[ -]?res(ume)?\b.*/i, 'protocol resume');
@@ -557,7 +574,7 @@ function create(ctx) {
     const notes = !msg.interrupted ? applyAiCommands(agent, raw) : [];
     let acts = !msg.interrupted && agent.id !== 'quick' ? parseActs(raw).filter(x => !isRead(x)) : [];
     if (acts.length) { let have = []; try { const o = provider('ollama'); if (o) have = (await listModels(o)).map(v => v.model); } catch {} acts = autoRun(tidy(acts, have).slice(0, 8), agent); if (!msg.text) msg.text = acts.some(x => x.status === 'waiting') ? 'One step needs your OK.' : acts.length ? 'Here is what I did.' : 'I could not do that one.'; }
-    run.retried = false; if (!raw.trim() && !run.stopped && chat.type === 'dm') notes.push('\u26A0 ' + agent.name + ' gave an empty answer. Send it again, or pick a different model.'); if (acts.length) msg.actions = acts;
+    run.retried = false; if (!raw.trim() && !run.stopped && chat.type === 'dm') notes.push('\u26A0 ' + agent.name + ' gave an empty answer. Send it again, or pick a different model.'); if (!msg.interrupted && agent.id !== 'quick' && can(agent, 'write_file') && !acts.some(x => x.type === 'write_file')) acts.push(...keepCode(agent, msg.text)); if (acts.length) msg.actions = acts;
     if ((!msg.text && !acts.length) || /^\[?\s*PASS\s*\]?\.?$/i.test(msg.text)) { chat.messages.splice(chat.messages.indexOf(msg), 1); emit('msg-drop', { chatId: chat.id, msgId: msg.id }); notes.forEach(n => { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: n, t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); }); saveChat(chat); return null; }
     if (opt.proactive) { chat.unread = (chat.unread || 0) + 1; }
     emit('msg-end', { chatId: chat.id, msg }); notes.forEach(n => { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: n, t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); });
@@ -589,7 +606,7 @@ function create(ctx) {
       }
       const spoken = new Set(); let guard = 0;
       while (queue.length && !run.stopped && guard++ < 12) { const a = queue.shift(); if (a.disabled) continue; if (a.id === trigger.skip) continue; const m = await speak(chat, a, run, vopt); if (vopt.voice && run.stopped && !run.abort.signal.aborted) run.stopped = false; if (m) { lastAgent = a.id; const ment = mentions(m.text, chat, a.id).filter(x => !spoken.has(x.id) && !queue.some(q => q.id === x.id)).slice(0, 2); spoken.add(a.id); queue = ment.concat(queue); } }
-      const at = chat.autoTalk || {}; const rounds = trigger.type === 'auto' ? (trigger.rounds || at.rounds || 6) : (at.on ? at.rounds || 6 : 0);
+      const at = chat.autoTalk || {}; const rounds = trigger.type === 'auto' ? ((trigger.rounds ?? at.rounds ?? 6) || 1e9) : (at.on ? (at.rounds ?? 6) || 1e9 : 0);
       if (chat.type === 'group' && rounds > 0) { let passes = 0; for (let n = 0; n < rounds && !run.stopped; n++) { await sleep(at.delayMs != null ? at.delayMs : 700); if (run.stopped) break; const next = (await pickNext(chat, lastAgent, 1))[0]; if (!next) break; const m = await speak(chat, next, run, { voice: trigger.voice }); if (m) { lastAgent = next.id; passes = 0; } else if (++passes >= 2) break; } }
     } catch (e) { const sm = addMsg(chat, { id: uid('m'), role: 'system', text: '\u26A0 ' + String((e && e.message) || e).slice(0, 200), t: Date.now() }); emit('msg', { chatId: chat.id, msg: sm }); }
     finally { delete runs[chat.id]; finish(); saveChat(chat); emit('chat', chatMeta(chat)); }
@@ -648,7 +665,7 @@ function create(ctx) {
   }
   function updateChat(c, b) {
     if (b.title != null) c.title = String(b.title).slice(0, 60) || c.title; if (b.topic != null) c.topic = String(b.topic).slice(0, 300); if (b.rules != null) c.rules = String(b.rules).slice(0, 3000); if (b.pinned != null) c.pinned = !!b.pinned; if (b.shareToDMs != null) c.shareToDMs = !!b.shareToDMs; if (b.temp === false && c.temp) { c.temp = false; if (c.type === 'dm' && c.members[0] && c.members[0].agentId === 'quick') c.title = c.title === 'Quick chat' ? 'Saved quick chat' : c.title; }
-    if (b.mode && ['roundrobin', 'mentions', 'smart'].includes(b.mode)) c.mode = b.mode; if (b.autoTalk) c.autoTalk = { on: !!b.autoTalk.on, rounds: clamp(b.autoTalk.rounds, 1, 50, 6), delayMs: clamp(b.autoTalk.delayMs, 0, 20000, 700) };
+    if (b.mode && ['roundrobin', 'mentions', 'smart'].includes(b.mode)) c.mode = b.mode; if (b.autoTalk) c.autoTalk = { on: !!b.autoTalk.on, rounds: clamp(b.autoTalk.rounds, 0, 100000, 6), delayMs: clamp(b.autoTalk.delayMs, 0, 20000, 700) };
     if (Array.isArray(b.members) && c.type === 'group') c.members = b.members.filter(m => agentById(m.agentId)).map(m => ({ agentId: m.agentId, role: String(m.role || '').slice(0, 80), rules: (Array.isArray(m.rules) ? m.rules : []).map(x => String(x).trim()).filter(Boolean).slice(0, 20) }));
     c.updated = Date.now(); saveChat(c); emit('chat', chatMeta(c));
   }
@@ -776,6 +793,8 @@ function create(ctx) {
             const n = addMsg(dm, { id: uid('m'), role: 'agent', agentId: who.id, name: who.name, text: body || 'I could not write that message. Check that my model is running.', t: Date.now() }); if (dm !== c) dm.unread = (dm.unread || 0) + 1; emit('msg', { chatId: dm.id, msg: n }); emit('chat', chatMeta(dm)); saveChat(dm);
             if (dm !== c) { const sn = addMsg(c, { id: uid('m'), role: 'system', text: '\u2713 ' + who.name + ' sent you a private message', t: Date.now() }); emit('msg', { chatId: c.id, msg: sn }); saveChat(c); }
             return send(res, 200, { ok: true }); } }
+        if (/\b(generate|make|create|draw|send|show)\b.{0,30}\b(image|picture|png|photo|drawing|sprite|art)\b/i.test(text) && !/^\s*(why|how|did)\b|\b(don'?t|do not)\b|\bai\b/i.test(text)) {
+          const a = mentions(text, c)[0] || agentById((c.members[0] || {}).agentId); if (a && !a.disabled) { makeImage(c, a, text).catch(e => { const n = addMsg(c, { id: uid('m'), role: 'system', text: 'No picture was made: ' + String(e.message).slice(0, 150), t: Date.now() }); emit('msg', { chatId: c.id, msg: n }); saveChat(c); }); return send(res, 200, { ok: true }); } }
         const boss = agentById(settings.managerId), groups = Object.values(chats).filter(g => g.type === 'group' && g.members.some(v => v.agentId === settings.managerId));
         if (c.type === 'dm' && boss && !boss.disabled && c.members[0].agentId === boss.id && groups.length && wantsPost(text)) {
           const g = groups.find(v => text.toLowerCase().replace(/\s/g, '').includes(v.title.toLowerCase().replace(/\s/g, ''))) || groups.sort((x, y) => y.updated - x.updated)[0];
@@ -793,7 +812,7 @@ function create(ctx) {
         runChat(c, { type: 'user', text, screen, voice: !!b.voice }).catch(() => {}); return; }
       if (act === 'stop') { stopChat(c.id); return send(res, 200, { ok: true }); }
       if (act === 'read') { c.unread = 0; saveChat(c); emit('chat', chatMeta(c)); return send(res, 200, { ok: true }); }
-      if (act === 'auto') { send(res, 200, { ok: true }); runChat(c, { type: 'auto', rounds: clamp(b.rounds, 1, 50, 6) }).catch(() => {}); return; }
+      if (act === 'auto') { send(res, 200, { ok: true }); runChat(c, { type: 'auto', rounds: clamp(b.rounds, 0, 100000, 6) }).catch(() => {}); return; }
       if (act === 'nudge') { send(res, 200, { ok: true }); runChat(c, { type: 'nudge', agentId: b.agentId }).catch(() => {}); return; }
       if (act === 'clear') { stopChat(c.id); c.messages = []; c.unread = 0; saveChat(c); emit('chat', chatMeta(c)); emit('chat-cleared', { id: c.id }); return send(res, 200, { ok: true }); }
       if (act === 'export') { const md = '# ' + c.title + '\n\n' + c.messages.filter(x => x.role !== 'system').map(x => '**' + (x.role === 'user' ? settings.userName : x.name) + '** (' + new Date(x.t).toLocaleString() + ')\n\n' + x.text).join('\n\n---\n\n'); return send(res, 200, md, 'text/markdown; charset=utf-8', { 'content-disposition': 'attachment; filename="' + c.title.replace(/[^\w\- ]/g, '') + '.md"' }); } }
@@ -816,6 +835,7 @@ function create(ctx) {
         else if (b.op === 'start' && all[i]) { const job = all[i].slice(6), a = agents.find(v => job.startsWith(v.name + ': ')) || agentById(settings.managerId); if (!a || a.disabled) return send(res, 200, { ok: false, error: 'That AI is off.' }); all[i] = '- [~] ' + job; const dm = Object.values(chats).find(v => v.type === 'dm' && !v.temp && v.members[0].agentId === a.id) || createChat({ type: 'dm', agentIds: [a.id] }); runChat(dm, { type: 'user', text: 'Do this task now and save the result with write_file: ' + job }).catch(() => {}); }
         fs.writeFileSync(f, all.join('\n') + '\n'); }
       return send(res, 200, { ok: true, tasks: all.map(l => ({ s: l[3], text: l.slice(6) })), ais: agents.filter(a => !a.disabled).map(a => a.name) }); }
+    if (p === '/api/raw') { try { const q = u.searchParams.get('p'); if (!/\.png$/i.test(q)) throw 0; const d = fs.readFileSync(safeFile(q)); res.writeHead(200, { 'content-type': 'image/png', 'x-content-type-options': 'nosniff' }); return res.end(d); } catch { return send(res, 404, { ok: false, error: 'No such picture.' }); } }
     if (p === '/api/mission') { let tasks = [], files = []; try { tasks = fs.readFileSync(safeFile('tasks.md'), 'utf8').split('\n').filter(l => l.startsWith('- [')); } catch {} try { files = fs.readdirSync(safeFile('.'), { recursive: true }).filter(n => !/\.godot|\.import/.test(n)).map(n => ({ n, t: fs.statSync(safeFile(n)) })).filter(v => v.t.isFile()).sort((x, y) => y.t.mtimeMs - x.t.mtimeMs).slice(0, 8).map(v => v.n); } catch {} return send(res, 200, { ok: true, auto: !!auto, tasks, files, agents: agents.map(a => ({ name: a.name, role: a.role, model: a.model || 'default', off: !!a.disabled })) }); }
     if (p === '/api/audit' && m === 'GET') return send(res, 200, { ok: true, items: audit.slice(-100).reverse() });
     if ((mm = p.match(/^\/api\/audit\/([\w]+)\/undo$/)) && m === 'POST') { const e = audit.find(x => x.id === mm[1]); if (!e) return send(res, 404, { ok: false, error: 'Not found.' }); if (e.undone) return send(res, 400, { ok: false, error: 'Already undone.' }); const t = agentById(e.targetId); if (!t) return send(res, 404, { ok: false, error: 'That AI was deleted.' });
